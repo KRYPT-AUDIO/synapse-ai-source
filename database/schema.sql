@@ -1,0 +1,73 @@
+-- Synapse AI database schema
+-- Generated: 2026-12-02 14:53:28
+-- Schema only: no user records or application data included.
+
+SET FOREIGN_KEY_CHECKS=0;
+
+-- Table: conversations
+CREATE TABLE `conversations` (
+  `id` char(36) NOT NULL,
+  `user_id` bigint(20) unsigned DEFAULT NULL,
+  `device_token_hash` char(64) DEFAULT NULL,
+  `title` varchar(255) NOT NULL DEFAULT 'New conversation',
+  `created_at` timestamp NULL DEFAULT current_timestamp(),
+  `updated_at` timestamp NULL DEFAULT current_timestamp() ON UPDATE current_timestamp(),
+  PRIMARY KEY (`id`),
+  KEY `idx_user_updated` (`user_id`,`updated_at`),
+  KEY `idx_device_token` (`device_token_hash`),
+  CONSTRAINT `fk_conversation_user` FOREIGN KEY (`user_id`) REFERENCES `users` (`id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Table: memories
+CREATE TABLE `memories` (
+  `id` bigint(20) unsigned NOT NULL AUTO_INCREMENT,
+  `user_id` bigint(20) unsigned DEFAULT NULL,
+  `device_token_hash` char(64) CHARACTER SET ascii COLLATE ascii_bin DEFAULT NULL,
+  `category` varchar(50) NOT NULL DEFAULT 'general',
+  `content` text NOT NULL,
+  `source` enum('explicit','suggested') NOT NULL,
+  `status` enum('pending','active') NOT NULL DEFAULT 'active',
+  `created_at` timestamp NOT NULL DEFAULT current_timestamp(),
+  `updated_at` timestamp NOT NULL DEFAULT current_timestamp() ON UPDATE current_timestamp(),
+  PRIMARY KEY (`id`),
+  KEY `idx_memories_user_status_updated` (`user_id`,`status`,`updated_at`),
+  KEY `idx_memories_device_status_updated` (`device_token_hash`,`status`,`updated_at`),
+  KEY `idx_memories_category` (`category`),
+  CONSTRAINT `fk_memories_user` FOREIGN KEY (`user_id`) REFERENCES `users` (`id`) ON DELETE CASCADE,
+  CONSTRAINT `chk_memories_single_owner` CHECK (`user_id` is not null and `device_token_hash` is null or `user_id` is null and `device_token_hash` is not null)
+) ENGINE=InnoDB AUTO_INCREMENT=6 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Table: messages
+CREATE TABLE `messages` (
+  `id` bigint(20) unsigned NOT NULL AUTO_INCREMENT,
+  `conversation_id` char(36) NOT NULL,
+  `role` enum('user','assistant','system') NOT NULL,
+  `content` longtext NOT NULL,
+  `created_at` timestamp NULL DEFAULT current_timestamp(),
+  PRIMARY KEY (`id`),
+  KEY `idx_conversation_created` (`conversation_id`,`created_at`),
+  CONSTRAINT `fk_message_conversation` FOREIGN KEY (`conversation_id`) REFERENCES `conversations` (`id`) ON DELETE CASCADE
+) ENGINE=InnoDB AUTO_INCREMENT=84 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Table: user_preferences
+CREATE TABLE `user_preferences` (
+  `user_id` bigint(20) unsigned NOT NULL,
+  `preferences_json` longtext NOT NULL,
+  `updated_at` timestamp NOT NULL DEFAULT current_timestamp() ON UPDATE current_timestamp(),
+  PRIMARY KEY (`user_id`),
+  CONSTRAINT `fk_preferences_user` FOREIGN KEY (`user_id`) REFERENCES `users` (`id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Table: users
+CREATE TABLE `users` (
+  `id` bigint(20) unsigned NOT NULL AUTO_INCREMENT,
+  `email` varchar(255) NOT NULL,
+  `password_hash` varchar(255) NOT NULL,
+  `display_name` varchar(100) NOT NULL,
+  `created_at` timestamp NULL DEFAULT current_timestamp(),
+  `updated_at` timestamp NULL DEFAULT current_timestamp() ON UPDATE current_timestamp(),
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `email` (`email`)
+) ENGINE=InnoDB AUTO_INCREMENT=5 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+SET FOREIGN_KEY_CHECKS=1;

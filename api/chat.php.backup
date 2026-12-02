@@ -1,0 +1,118 @@
+<?php
+declare(strict_types=1);
+session_start();
+header('Content-Type: application/json; charset=utf-8');
+header('Cache-Control: no-store');
+
+function respond(int $status, array $payload): never {
+    http_response_code($status);
+    echo json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+    exit;
+}
+if ($_SERVER['REQUEST_METHOD'] !== 'POST') respond(405, ['error' => 'Method not allowed.']);
+if (!extension_loaded('curl')) respond(500, ['error' => 'PHP cURL is required on this server.']);
+
+$config = require dirname(__DIR__) . '/config.php';
+$raw = file_get_contents('php://input');
+$data = json_decode($raw ?: '', true);
+if (!is_array($data)) respond(400, ['error' => 'Invalid JSON request.']);
+
+$action = (string)($data['action'] ?? 'send');
+if ($action === 'reset') {
+    $_SESSION['synapse_history'] = [];
+    respond(200, ['ok' => true]);
+}
+$message = trim((string)($data['message'] ?? ''));
+if ($message === '') respond(422, ['error' => 'Write a message first.']);
+if (mb_strlen($message) > $config['max_message_length']) respond(422, ['error' => 'That message is too long.']);
+
+$history = $_SESSION['synapse_history'] ?? [];
+if (!is_array($history)) $history = [];
+$history[] = ['role' => 'user', 'content' => $message];
+$history = array_slice($history, -$config['max_history_messages']);
+
+// OpenAI Responses API input format. Full recent turns are sent so conversation
+// context does not depend on whether the workflow persists response IDs.
+$input = [];
+foreach ($history as $turn) {
+    if (!isset($turn['role'], $turn['content'])) continue;
+    $input[] = [
+        'role' => $turn['role'] === 'assistant' ? 'assistant' : 'user',
+        'content' => (string)$turn['content'],
+    ];
+}
+$payload = [
+    'model' => $config['model'],
+    'input' => $input,
+    'store' => true,
+];
+
+$ch = curl_init($config['webhook_url']);
+curl_setopt_array($ch, [
+    CURLOPT_POST => true,
+    CURLOPT_POSTFIELDS => json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
+    CURLOPT_HTTPHEADER => ['Content-Type: application/json', 'Accept: application/json'],
+    CURLOPT_RETURNTRANSFER => true,
+    CURLOPT_CONNECTTIMEOUT => 15,
+    CURLOPT_TIMEOUT => max(30, (int)$config['timeout']),
+    CURLOPT_FOLLOWLOCATION => false,
+]);
+$body = curl_exec($ch);
+$curlError = curl_error($ch);
+$status = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+$contentType = (string)curl_getinfo($ch, CURLINFO_CONTENT_TYPE);
+curl_close($ch);
+
+if ($body === false) respond(502, ['error' => 'Could not reach the Synapse workflow: ' . ($curlError ?: 'connection failed')]);
+if ($status < 200 || $status >= 300) {
+    $detail = trim(strip_tags((string)$body));
+    respond(502, ['error' => 'The Synapse workflow returned HTTP ' . $status . ($detail !== '' ? ': ' . mb_substr($detail, 0, 500) : '.')]);
+}
+
+$decoded = json_decode((string)$body, true);
+if (!is_array($decoded)) {
+    $answer = trim((string)$body);
+} else {
+    $answer = extractAnswer($decoded);
+}
+if ($answer === '') {
+    respond(502, ['error' => 'The workflow responded, but no assistant text was found. Check that the n8n workflow returns a Responses API response with output_text or output[].content[].text.']);
+}
+
+$history[] = ['role' => 'assistant', 'content' => $answer];
+$_SESSION['synapse_history'] = array_slice($history, -$config['max_history_messages']);
+respond(200, ['ok' => true, 'reply' => $answer]);
+
+function extractAnswer(array $data): string {
+    if (isset($data['output_text']) && is_string($data['output_text'])) return trim($data['output_text']);
+    if (isset($data['reply']) && is_string($data['reply'])) return trim($data['reply']);
+    if (isset($data['text']) && is_string($data['text'])) return trim($data['text']);
+    if (isset($data['response']) && is_array($data['response'])) {
+        $nested = extractAnswer($data['response']);
+        if ($nested !== '') return $nested;
+    }
+    if (isset($data['output']) && is_array($data['output'])) {
+        $parts = [];
+        foreach ($data['output'] as $item) {
+            if (!is_array($item)) continue;
+            if (isset($item['content']) && is_array($item['content'])) {
+                foreach ($item['content'] as $content) {
+                    if (is_array($content) && isset($content['text']) && is_string($content['text'])) $parts[] = $content['text'];
+                }
+            }
+            if (isset($item['text']) && is_string($item['text'])) $parts[] = $item['text'];
+        }
+        if ($parts) return trim(implode("\n\n", $parts));
+    }
+    // n8n may return an array of output items, commonly [{json:{...}}].
+    if (array_is_list($data)) {
+        foreach ($data as $item) {
+            if (is_array($item)) {
+                $candidate = extractAnswer($item['json'] ?? $item);
+                if ($candidate !== '') return $candidate;
+            }
+        }
+    }
+    if (isset($data['message']) && is_string($data['message'])) return trim($data['message']);
+    return '';
+}
