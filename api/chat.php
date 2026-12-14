@@ -104,7 +104,7 @@ Never sacrifice important information just to be brief.';
     // Load trusted account preferences, or validated browser preferences for guests.
     $memoryUserId = current_user_id();
     $preferenceDefaults = [
-        'theme' => 'dark',
+        'theme' => 'light',
         'response_length' => 'balanced',
         'response_tone' => 'natural',
         'custom_instructions' => '',
