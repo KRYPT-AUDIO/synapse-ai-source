@@ -6,7 +6,7 @@ require __DIR__ . '/bootstrap.php';
 api_require_post();
 
 $defaults = [
-    'theme' => 'dark',
+    'theme' => 'light',
     'response_length' => 'balanced',
     'response_tone' => 'natural',
     'custom_instructions' => '',

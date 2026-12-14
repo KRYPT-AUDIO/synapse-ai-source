@@ -71,7 +71,7 @@
   }
 
   const defaultSettings = {
-    theme: 'dark',
+    theme: 'light',
     response_length: 'balanced',
     response_tone: 'natural',
     custom_instructions: '',
@@ -350,7 +350,7 @@
       const initial = (currentUser.display_name || currentUser.email || 'S')
         .trim().charAt(0).toUpperCase();
 
-      button.textContent = initial;
+      if (button) button.textContent = initial;
       label.textContent = currentUser.display_name || currentUser.email;
       $('#profileAvatar').textContent = initial;
       $('#profileName').textContent = currentUser.display_name || 'Synapse user';
@@ -360,7 +360,7 @@
       $('#guestNote').hidden = true;
       $('#accountDescription').textContent = 'Your Synapse account is ready.';
     } else {
-      button.textContent = '?';
+      if (button) button.textContent = '?';
       label.textContent = 'Guest account';
       $('#accountForms').hidden = false;
       $('#accountDetails').hidden = true;
@@ -703,7 +703,7 @@
     $('#authPassword').autocomplete = registering ? 'new-password' : 'current-password';
     $('#authPassword').placeholder = registering ? 'At least 10 characters' : 'Your password';
     $('#authSubmit').textContent = registering ? 'Create account' : 'Sign in';
-    $('#authTitle').textContent = registering ? 'Create your account' : 'Welcome back';
+    if ($('#authTitle')) $('#authTitle').textContent = registering ? 'Create your account' : 'Welcome back';
     $('#accountDescription').textContent = registering
       ? 'Your guest conversations will be added to your new account.'
       : 'Sign in to access your saved conversations.';
@@ -887,7 +887,7 @@
 
   $('#settingsAccountButton').addEventListener('click', openAccount);
 
-  $('#accountButton').addEventListener('click', openAccount);
+  $('#accountButton')?.addEventListener('click', openAccount);
   $('#accountLabel').addEventListener('click', openAccount);
   $('#closeAccount').addEventListener('click', closeAccount);
   $('#logoutButton').addEventListener('click', logout);
@@ -914,7 +914,7 @@
     }
   });
 
-  applyTheme(localStorage.getItem('synapse_theme') || 'dark', false);
+  applyTheme(localStorage.getItem('synapse_theme') || 'light', false);
 
   setAuthMode('login');
 

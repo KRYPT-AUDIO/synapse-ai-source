@@ -5,18 +5,20 @@ declare(strict_types=1);
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#090a12">
+  <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0d0d0d" media="(prefers-color-scheme: dark)">
   <meta name="description" content="Synapse AI — your intelligent creative companion.">
   <meta property="og:title" content="Synapse AI">
   <meta property="og:description" content="A sharper kind of assistant.">
   <meta property="og:type" content="website">
   <title>Synapse AI</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap">
   <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="assets/css/app.css?v=<?= (int) filemtime(__DIR__ . '/assets/css/app.css') ?>">
 </head>
 <body>
-<div class="ambient ambient-a"></div><div class="ambient ambient-b"></div>
-
 <div class="app-shell">
   <aside class="rail">
     <a class="brand-mark" href="./" aria-label="Synapse AI home"><span class="brand-glyph">S</span></a>
@@ -185,8 +187,8 @@ declare(strict_types=1);
                 <small>Switch between dark and light appearance.</small>
               </div>
               <select class="settings-select" id="themeSelect" aria-label="Colour theme">
-                <option value="dark">Dark</option>
                 <option value="light">Light</option>
+                <option value="dark">Dark</option>
               </select>
             </div>
           </div>
@@ -369,7 +371,6 @@ declare(strict_types=1);
 
 <div class="toast" id="toast" role="status"></div>
 
-<script src="assets/js/libraries/liquid-glass.js?v=<?= (int) filemtime(__DIR__ . '/assets/js/app.js') ?>" defer></script>
 <script src="assets/js/app.js?v=<?= (int) filemtime(__DIR__ . '/assets/js/app.js') ?>" defer></script>
 
 <script>
