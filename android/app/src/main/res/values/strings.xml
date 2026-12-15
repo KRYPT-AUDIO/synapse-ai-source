@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="offline_title">You\'re offline</string>
+    <string name="offline_body">Synapse couldn\'t be reached. Check your connection and try again.</string>
+    <string name="retry">Try again</string>
+    <string name="ok">OK</string>
+    <string name="cancel">Cancel</string>
+    <string name="no_app_for_link">No app can open this link.</string>
+</resources>
