@@ -5,5 +5,34 @@
     <string name="retry">Try again</string>
     <string name="ok">OK</string>
     <string name="cancel">Cancel</string>
+    <string name="not_now">Not now</string>
+    <string name="allow">Allow</string>
+    <string name="open_settings">Open settings</string>
     <string name="no_app_for_link">No app can open this link.</string>
+    <string name="copied">Copied</string>
+    <string name="share_reply">Share reply</string>
+    <string name="share_target_label">Ask Synapse</string>
+
+    <!-- Notifications -->
+    <string name="channel_replies">Replies</string>
+    <string name="channel_replies_description">When Synapse finishes a reply while the app is in the background.</string>
+    <string name="notification_reply_title">Synapse replied</string>
+    <string name="notify_rationale_title">Get notified when Synapse replies?</string>
+    <string name="notify_rationale_body">Replies can take a few seconds. Synapse can let you know when one is ready if you switch to another app.</string>
+
+    <!-- Microphone -->
+    <string name="mic_denied_title">Microphone is off</string>
+    <string name="mic_denied_body">Voice typing needs microphone access. You can turn it on in Settings.</string>
+    <string name="voice_unavailable">Voice typing isn\'t available on this phone.</string>
+
+    <!-- Photo text -->
+    <string name="scan_title">Add text from a photo</string>
+    <string name="scan_take_photo">Take a photo</string>
+    <string name="scan_choose_photo">Choose a photo</string>
+    <string name="no_camera_app">No camera app found.</string>
+
+    <!-- Shortcuts -->
+    <string name="shortcut_new_chat">New chat</string>
+    <string name="shortcut_voice">Voice message</string>
+    <string name="shortcut_scan">Text from photo</string>
 </resources>

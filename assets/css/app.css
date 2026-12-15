@@ -1748,6 +1748,89 @@ svg {
   transform: translate(-50%, 0);
 }
 
+/* ---------- Android app (assets/js/android-bridge.js) ---------- */
+
+/* Composer tools: voice typing and text from a photo (button-icon-circle family). */
+.composer-tool {
+  width: 36px;
+  height: 36px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: var(--rounded-full);
+  background: transparent;
+  color: var(--steel);
+  cursor: pointer;
+  transition: background-color 0.15s, color 0.15s;
+}
+
+.composer-tool svg {
+  width: 20px;
+  height: 20px;
+}
+
+@media (hover: hover) {
+  .composer-tool:hover {
+    background: var(--soft-cloud);
+    color: var(--ink);
+  }
+}
+
+.composer-tool.active {
+  background: var(--primary);
+  color: var(--on-primary);
+  animation: listening 1.4s ease-in-out infinite;
+}
+
+@keyframes listening {
+  0%, 100% { box-shadow: 0 0 0 0 var(--soft-cloud-strong); }
+  50% { box-shadow: 0 0 0 6px var(--soft-cloud-strong); }
+}
+
+/* Copy / Share under replies */
+.message-actions {
+  display: flex;
+  gap: 4px;
+  margin-top: var(--space-xxs);
+  margin-left: -10px;
+}
+
+.message-actions button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 var(--space-xs);
+  border: 0;
+  border-radius: var(--rounded-full);
+  background: transparent;
+  color: var(--steel);
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: 0;
+  cursor: pointer;
+  transition: background-color 0.15s, color 0.15s;
+}
+
+.message-actions button:active {
+  background: var(--soft-cloud);
+  color: var(--ink);
+}
+
+@media (hover: hover) {
+  .message-actions button:hover {
+    background: var(--soft-cloud);
+    color: var(--ink);
+  }
+}
+
+.message-actions svg {
+  width: 16px;
+  height: 16px;
+}
+
 /* ---------- Responsive ---------- */
 
 @media (max-width: 1024px) {
@@ -1946,10 +2029,37 @@ svg {
     padding: var(--space-section-sm) var(--space-xl) var(--space-xl);
   }
 
+  /* Android app: give the composer the room while the keyboard is open. */
+  body.native-keyboard-open .rail,
+  body.native-keyboard-open .footer-note {
+    display: none;
+  }
+
+  body.native-keyboard-open .main-panel {
+    padding-bottom: 0;
+  }
+
+  body.native-keyboard-open .history-panel {
+    bottom: 0;
+  }
+
+  /* Android app: the composer tools take the hint's place. */
+  body.native-app .composer-hint {
+    display: none;
+  }
+
+  body.native-app .composer-controls {
+    gap: 4px;
+    margin-left: auto;
+  }
+
+  /* Under the top bar, clear of the composer and the keyboard. */
   .toast {
-    bottom: calc(var(--mobile-nav-height) + env(safe-area-inset-bottom) + 12px);
+    top: calc(var(--topbar-height) + var(--space-sm));
+    bottom: auto;
     border-radius: var(--rounded-lg);
     text-align: center;
+    transform: translate(-50%, -8px);
   }
 }
 

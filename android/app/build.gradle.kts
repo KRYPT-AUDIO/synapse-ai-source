@@ -20,8 +20,8 @@ android {
         applicationId = "uk.co.trysynapse.app"
         minSdk = 24
         targetSdk = 36
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "1.1.0"
     }
 
     flavorDimensions += "server"
@@ -68,6 +68,13 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
+}
+
+dependencies {
+    // FileProvider, for handing the camera app a file to write the photo to.
+    implementation("androidx.core:core:1.17.0")
+    // On-device text recognition through Google Play services (model downloads on install).
+    implementation("com.google.android.gms:play-services-mlkit-text-recognition:19.0.2")
 }
 
 kotlin {

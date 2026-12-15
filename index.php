@@ -372,6 +372,7 @@ declare(strict_types=1);
 <div class="toast" id="toast" role="status"></div>
 
 <script src="assets/js/app.js?v=<?= (int) filemtime(__DIR__ . '/assets/js/app.js') ?>" defer></script>
+<script src="assets/js/android-bridge.js?v=<?= (int) filemtime(__DIR__ . '/assets/js/android-bridge.js') ?>" defer></script>
 
 <script>
 (() => {

@@ -1,19 +1,28 @@
 package uk.co.trysynapse.app
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.ActivityNotFoundException
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.content.pm.ShortcutInfo
+import android.content.pm.ShortcutManager
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.Icon
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import android.text.InputType
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.HapticFeedbackConstants
 import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
@@ -37,13 +46,18 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import android.window.OnBackInvokedDispatcher
+import org.json.JSONObject
 
 /**
- * Synapse AI for Android: a full-screen WebView around the hosted Synapse web app.
+ * Synapse AI for Android: a full-screen WebView around the hosted Synapse web app, plus
+ * native features the page reaches through `window.SynapseAndroid` (see
+ * assets/js/android-bridge.js on the website):
  *
- * The web app needs its PHP backend (auth, conversations, chat), so the app loads the
- * live site at [BuildConfig.BASE_URL] instead of bundling the files. Links to other
- * hosts open in the user's browser.
+ * - voice typing (microphone), text from a photo (camera app / photo picker),
+ * - reply notifications while the app is in the background,
+ * - share and copy, "share to Synapse" from other apps, launcher shortcuts, haptics.
+ *
+ * Native → page messages are `synapse-native` CustomEvents on `window`.
  */
 class MainActivity : Activity() {
 
@@ -51,11 +65,22 @@ class MainActivity : Activity() {
     private lateinit var webView: WebView
     private lateinit var offlineView: LinearLayout
     private lateinit var offlineTitle: TextView
-    private lateinit var offlineBody: TextView
+    private lateinit var retryButton: Button
+
+    private lateinit var voice: VoiceInput
+    private lateinit var scanner: TextScanner
+    private lateinit var notifier: ReplyNotifier
 
     private val baseUri: Uri = Uri.parse(BuildConfig.BASE_URL)
     private var mainFrameFailed = false
     private var lightTheme = true
+    private var keyboardOpen = false
+    private var foreground = false
+
+    /** True while a page from our own site is loaded; bridge calls are ignored otherwise. */
+    @Volatile private var trustedPage = false
+    private var pageReady = false
+    private val pendingEvents = mutableListOf<JSONObject>()
 
     @SuppressLint("SetJavaScriptEnabled", "AddJavascriptInterface")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -67,6 +92,10 @@ class MainActivity : Activity() {
         offlineView = buildOfflineView()
         root.addView(offlineView, matchParent())
         setContentView(root)
+
+        voice = VoiceInput(this, ::sendToPage)
+        scanner = TextScanner(this, ::sendToPage)
+        notifier = ReplyNotifier(this)
 
         setUpEdgeToEdge()
         applyTheme(light = true)
@@ -83,15 +112,23 @@ class MainActivity : Activity() {
             mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
             userAgentString = "$userAgentString SynapseAndroid/${BuildConfig.VERSION_NAME}"
         }
-        webView.addJavascriptInterface(ThemeBridge(), "SynapseAndroid")
+        webView.addJavascriptInterface(Bridge(), "SynapseAndroid")
         webView.webViewClient = SynapseWebViewClient()
         webView.webChromeClient = SynapseChromeClient()
 
         setUpBackHandling()
+        publishShortcuts()
 
         if (savedInstanceState == null || webView.restoreState(savedInstanceState) == null) {
             webView.loadUrl(BuildConfig.BASE_URL)
         }
+        handleIntent(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIntent(intent)
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -101,23 +138,182 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        foreground = true
         webView.onResume()
+        notifier.clear()
     }
 
     override fun onPause() {
+        foreground = false
+        if (voice.isListening) voice.release().also { sendToPage(voiceEnded()) }
         webView.onPause()
         CookieManager.getInstance().flush()
         super.onPause()
     }
 
     override fun onDestroy() {
+        voice.release()
         root.removeView(webView)
         webView.destroy()
         super.onDestroy()
     }
 
+    @Deprecated("Framework Activity result API; this app has no AndroidX Activity.")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (!scanner.onActivityResult(requestCode, resultCode, data)) {
+            @Suppress("DEPRECATION")
+            super.onActivityResult(requestCode, resultCode, data)
+        }
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        val granted = grantResults.isNotEmpty() &&
+            grantResults[0] == PackageManager.PERMISSION_GRANTED
+        if (requestCode == REQUEST_MICROPHONE) {
+            if (granted) voice.start() else {
+                sendToPage(voiceEnded())
+                if (!shouldShowRequestPermissionRationale(Manifest.permission.RECORD_AUDIO)) {
+                    showMicrophoneSettingsDialog()
+                }
+            }
+        }
+    }
+
     // ---------------------------------------------------------------------------------
-    // Navigation
+    // Page messaging
+    // ---------------------------------------------------------------------------------
+
+    /** Delivers an event to the page, queueing it until our page has finished loading. */
+    private fun sendToPage(event: JSONObject) {
+        runOnUiThread {
+            if (!pageReady) {
+                pendingEvents += event
+                return@runOnUiThread
+            }
+            webView.evaluateJavascript(
+                "window.dispatchEvent(new CustomEvent('synapse-native',{detail:$event}));",
+                null
+            )
+        }
+    }
+
+    private fun flushEvents() {
+        val queued = pendingEvents.toList()
+        pendingEvents.clear()
+        queued.forEach(::sendToPage)
+    }
+
+    private fun voiceEnded() = JSONObject().put("type", "voice").put("state", "end")
+
+    private fun handleIntent(intent: Intent?) {
+        intent ?: return
+        when {
+            intent.action == Intent.ACTION_SEND && intent.type == "text/plain" -> {
+                val text = listOfNotNull(
+                    intent.getStringExtra(Intent.EXTRA_SUBJECT),
+                    intent.getStringExtra(Intent.EXTRA_TEXT)
+                ).joinToString("\n").trim()
+                if (text.isNotEmpty()) {
+                    sendToPage(JSONObject().put("type", "shared-text").put("text", text))
+                }
+            }
+            intent.hasExtra(EXTRA_SHORTCUT) -> {
+                sendToPage(
+                    JSONObject().put("type", "shortcut")
+                        .put("action", intent.getStringExtra(EXTRA_SHORTCUT))
+                )
+            }
+        }
+        // Don't replay a share or shortcut after a configuration change.
+        intent.removeExtra(EXTRA_SHORTCUT)
+        intent.action = Intent.ACTION_MAIN
+    }
+
+    /**
+     * The page's handle on native features, exposed as `window.SynapseAndroid`.
+     * Methods run on a WebView thread, so work is moved to the UI thread.
+     */
+    inner class Bridge {
+        @JavascriptInterface
+        fun onTheme(light: Boolean) = onUi { if (light != lightTheme) applyTheme(light) }
+
+        @JavascriptInterface
+        fun capabilities(): String = JSONObject()
+            .put("version", BuildConfig.VERSION_NAME)
+            .put("voice", voice.isAvailable)
+            .put("scan", true)
+            .put("share", true)
+            .put("notifications", true)
+            .toString()
+
+        @JavascriptInterface
+        fun startVoice() = onUi {
+            when {
+                !voice.isAvailable -> {
+                    Toast.makeText(this@MainActivity, R.string.voice_unavailable, Toast.LENGTH_SHORT).show()
+                    sendToPage(voiceEnded())
+                }
+                checkSelfPermission(Manifest.permission.RECORD_AUDIO) ==
+                    PackageManager.PERMISSION_GRANTED -> voice.start()
+                else -> requestPermissions(
+                    arrayOf(Manifest.permission.RECORD_AUDIO), REQUEST_MICROPHONE
+                )
+            }
+        }
+
+        @JavascriptInterface
+        fun stopVoice() = onUi { voice.stop() }
+
+        @JavascriptInterface
+        fun scanText() = onUi { scanner.chooseSource() }
+
+        @JavascriptInterface
+        fun share(text: String) = onUi {
+            val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text)
+            startActivity(Intent.createChooser(send, getString(R.string.share_reply)))
+        }
+
+        @JavascriptInterface
+        fun copy(text: String) = onUi {
+            getSystemService(ClipboardManager::class.java)
+                .setPrimaryClip(ClipData.newPlainText("Synapse", text))
+            // Android 13+ shows its own confirmation.
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+                Toast.makeText(this@MainActivity, R.string.copied, Toast.LENGTH_SHORT).show()
+            }
+        }
+
+        @JavascriptInterface
+        fun messageSent() = onUi {
+            webView.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+            notifier.maybeAskPermission()
+        }
+
+        @JavascriptInterface
+        fun replyReceived(text: String) = onUi {
+            if (foreground) {
+                webView.performHapticFeedback(
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) HapticFeedbackConstants.CONFIRM
+                    else HapticFeedbackConstants.VIRTUAL_KEY
+                )
+            } else {
+                notifier.notifyReply(text)
+            }
+        }
+
+        private fun onUi(block: () -> Unit) {
+            if (!trustedPage) return
+            runOnUiThread { if (trustedPage) block() }
+        }
+    }
+
+    // ---------------------------------------------------------------------------------
+    // Navigation, shortcuts and dialogs
     // ---------------------------------------------------------------------------------
 
     private fun isAppUrl(uri: Uri): Boolean =
@@ -166,6 +362,41 @@ class MainActivity : Activity() {
         }
     }
 
+    /** Long-press launcher shortcuts (dynamic, so they follow each flavor's package). */
+    private fun publishShortcuts() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N_MR1) return
+        val manager = getSystemService(ShortcutManager::class.java) ?: return
+        fun shortcut(id: String, label: Int, icon: Int) =
+            ShortcutInfo.Builder(this, id)
+                .setShortLabel(getString(label))
+                .setIcon(Icon.createWithResource(this, icon))
+                .setIntent(
+                    Intent(this, MainActivity::class.java)
+                        .setAction(Intent.ACTION_VIEW)
+                        .putExtra(EXTRA_SHORTCUT, id)
+                )
+                .build()
+        manager.dynamicShortcuts = listOf(
+            shortcut("new-chat", R.string.shortcut_new_chat, R.drawable.ic_shortcut_chat),
+            shortcut("voice", R.string.shortcut_voice, R.drawable.ic_shortcut_voice),
+            shortcut("scan", R.string.shortcut_scan, R.drawable.ic_shortcut_scan)
+        )
+    }
+
+    private fun showMicrophoneSettingsDialog() {
+        AlertDialog.Builder(this)
+            .setTitle(R.string.mic_denied_title)
+            .setMessage(R.string.mic_denied_body)
+            .setPositiveButton(R.string.open_settings) { _, _ ->
+                startActivity(
+                    Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
+                        .setData(Uri.fromParts("package", packageName, null))
+                )
+            }
+            .setNegativeButton(R.string.cancel, null)
+            .show()
+    }
+
     // ---------------------------------------------------------------------------------
     // Window, insets and theme
     // ---------------------------------------------------------------------------------
@@ -187,6 +418,13 @@ class MainActivity : Activity() {
             )
             val ime = insets.getInsets(WindowInsets.Type.ime())
             view.setPadding(bars.left, bars.top, bars.right, maxOf(bars.bottom, ime.bottom))
+
+            // Lets the page hide its bottom tab bar while the keyboard is up.
+            val open = insets.isVisible(WindowInsets.Type.ime())
+            if (open != keyboardOpen) {
+                keyboardOpen = open
+                sendToPage(JSONObject().put("type", "keyboard").put("open", open))
+            }
             WindowInsets.CONSUMED
         }
     }
@@ -200,7 +438,7 @@ class MainActivity : Activity() {
         root.setBackgroundColor(canvas)
         offlineView.setBackgroundColor(canvas)
         offlineTitle.setTextColor(ink)
-        (offlineView.getChildAt(2) as? Button)?.let { styleButton(it, ink, canvas) }
+        styleButton(retryButton, ink, canvas)
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             val mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
@@ -219,14 +457,6 @@ class MainActivity : Activity() {
                 flags = if (light) flags or lightFlags else flags and lightFlags.inv()
                 window.decorView.systemUiVisibility = flags
             }
-        }
-    }
-
-    /** Exposed to the page as `window.SynapseAndroid`; only our own site is ever loaded. */
-    inner class ThemeBridge {
-        @JavascriptInterface
-        fun onTheme(light: Boolean) {
-            runOnUiThread { if (light != lightTheme) applyTheme(light) }
         }
     }
 
@@ -250,14 +480,14 @@ class MainActivity : Activity() {
                 letterSpacing = -0.01f
                 gravity = Gravity.CENTER
             }
-            offlineBody = TextView(context).apply {
+            val body = TextView(context).apply {
                 setText(R.string.offline_body)
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
                 setTextColor(getColor(R.color.steel))
                 gravity = Gravity.CENTER
                 setPadding(0, dp(12), 0, dp(24))
             }
-            val retry = Button(context).apply {
+            retryButton = Button(context).apply {
                 setText(R.string.retry)
                 isAllCaps = false
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
@@ -268,10 +498,8 @@ class MainActivity : Activity() {
                 setOnClickListener { retryLoad() }
             }
             addView(offlineTitle)
-            addView(offlineBody)
-            addView(retry, LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, dp(48)
-            ))
+            addView(body)
+            addView(retryButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(48)))
         }
     }
 
@@ -306,13 +534,19 @@ class MainActivity : Activity() {
 
         override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
             mainFrameFailed = false
+            pageReady = false
+            trustedPage = url != null && isAppUrl(Uri.parse(url))
         }
 
         override fun onPageFinished(view: WebView, url: String?) {
             if (mainFrameFailed) return
             showOffline(false)
             if (url != null && isAppUrl(Uri.parse(url))) {
+                trustedPage = true
                 view.evaluateJavascript(THEME_SCRIPT, null)
+                pageReady = true
+                if (keyboardOpen) sendToPage(JSONObject().put("type", "keyboard").put("open", true))
+                flushEvents()
             }
         }
 
@@ -323,6 +557,7 @@ class MainActivity : Activity() {
         ) {
             if (request.isForMainFrame) {
                 mainFrameFailed = true
+                trustedPage = false
                 showOffline(true)
             }
         }
@@ -393,6 +628,9 @@ class MainActivity : Activity() {
     )
 
     private companion object {
+        const val REQUEST_MICROPHONE = 1
+        const val EXTRA_SHORTCUT = "uk.co.trysynapse.app.SHORTCUT"
+
         /** Reports the web app's theme (body.light) now and whenever it changes. */
         const val THEME_SCRIPT = """
             (function () {
