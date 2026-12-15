@@ -3,6 +3,7 @@
     <string name="offline_title">You\'re offline</string>
     <string name="offline_body">Synapse couldn\'t be reached. Check your connection and try again.</string>
     <string name="retry">Try again</string>
+    <string name="still_offline">Still no connection.</string>
     <string name="ok">OK</string>
     <string name="cancel">Cancel</string>
     <string name="not_now">Not now</string>

@@ -12,6 +12,8 @@ val keystoreProps = Properties().apply {
     if (f.exists()) f.inputStream().use { load(it) }
 }
 
+val appVersionCode = 3
+
 android {
     namespace = "uk.co.trysynapse.app"
     compileSdk = 36
@@ -20,8 +22,8 @@ android {
         applicationId = "uk.co.trysynapse.app"
         minSdk = 24
         targetSdk = 36
-        versionCode = 2
-        versionName = "1.1.0"
+        versionCode = appVersionCode
+        versionName = "1.2.0"
     }
 
     flavorDimensions += "server"
@@ -82,3 +84,59 @@ kotlin {
         jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
     }
 }
+
+// ---------------------------------------------------------------------------------------
+// The website's front end ships inside the app.
+//
+// index.php becomes www/index.html and the live files under assets/ are copied next to it
+// on every build, so the app always runs the HTML/CSS/JS in this repository. At runtime
+// MainActivity serves these files for the site's own address, and only api/*.php goes
+// to the server: same origin, same cookies, same API calls as the website.
+// ---------------------------------------------------------------------------------------
+val websiteRoot: File = rootProject.projectDir.parentFile
+val bundledWebsiteDir: File = layout.buildDirectory.dir("generated/website").get().asFile
+
+val bundleWebsite by tasks.registering {
+    group = "build"
+    description = "Bundles the Synapse website front end (index.php, assets/) into the app."
+
+    val indexPhp = File(websiteRoot, "index.php")
+    val websiteAssets = fileTree(File(websiteRoot, "assets")) {
+        include("**/*.css", "**/*.js", "**/*.svg", "**/*.png", "**/*.jpg", "**/*.webp", "**/*.ico", "**/*.woff2")
+        exclude("**/*backup*", "**/libraries/**")
+    }
+    inputs.file(indexPhp)
+    inputs.files(websiteAssets)
+    inputs.property("version", appVersionCode)
+    outputs.dir(bundledWebsiteDir)
+
+    doLast {
+        val www = File(bundledWebsiteDir, "www")
+        www.deleteRecursively()
+        www.mkdirs()
+
+        var html = indexPhp.readText()
+        // The opening <?php declare(strict_types=1); ?> block.
+        html = html.replaceFirst(Regex("""^\s*<\?php[\s\S]*?\?>\s*"""), "")
+        // Cache-busting <?= (int) filemtime(...) ?> echoes.
+        html = html.replace(Regex("""<\?=\s*\(int\)\s*filemtime\([^?]*\?>"""), appVersionCode.toString())
+        // The development auto-reload script (polls dev-watch.php): never in the app.
+        html = html.replace(Regex("""<script>(?:(?!</script>)[\s\S])*?dev-watch\.php[\s\S]*?</script>\s*"""), "")
+        check(!html.contains("<?")) {
+            "index.php contains PHP the app can't bundle. Keep it to the patterns handled in bundleWebsite."
+        }
+        File(www, "index.html").writeText(html)
+
+        websiteAssets.visit {
+            if (!isDirectory) file.copyTo(File(www, "assets/$relativePath"), overwrite = true)
+        }
+
+        Regex("""(?:src|href)="(assets/[^"?#]+)""").findAll(html).forEach { match ->
+            val path = match.groupValues[1]
+            check(File(www, path).exists()) { "index.php uses $path, which isn't bundled into the app." }
+        }
+    }
+}
+
+android.sourceSets.getByName("main").assets.srcDir(bundledWebsiteDir)
+tasks.named("preBuild") { dependsOn(bundleWebsite) }

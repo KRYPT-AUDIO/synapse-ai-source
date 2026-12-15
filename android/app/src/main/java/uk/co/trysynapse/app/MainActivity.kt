@@ -15,6 +15,9 @@ import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.Icon
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -36,6 +39,7 @@ import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -70,6 +74,8 @@ class MainActivity : Activity() {
     private lateinit var voice: VoiceInput
     private lateinit var scanner: TextScanner
     private lateinit var notifier: ReplyNotifier
+    private lateinit var website: BundledWebsite
+    private lateinit var connectivity: ConnectivityManager
 
     private val baseUri: Uri = Uri.parse(BuildConfig.BASE_URL)
     private var mainFrameFailed = false
@@ -96,6 +102,9 @@ class MainActivity : Activity() {
         voice = VoiceInput(this, ::sendToPage)
         scanner = TextScanner(this, ::sendToPage)
         notifier = ReplyNotifier(this)
+        website = BundledWebsite(assets, baseUri.host.orEmpty())
+        connectivity = getSystemService(ConnectivityManager::class.java)
+        connectivity.registerDefaultNetworkCallback(networkCallback)
 
         setUpEdgeToEdge()
         applyTheme(light = true)
@@ -119,7 +128,10 @@ class MainActivity : Activity() {
         setUpBackHandling()
         publishShortcuts()
 
-        if (savedInstanceState == null || webView.restoreState(savedInstanceState) == null) {
+        // The UI is bundled, but nothing works without the API: wait for a connection.
+        if (!isOnline()) {
+            showOffline(true)
+        } else if (savedInstanceState == null || webView.restoreState(savedInstanceState) == null) {
             webView.loadUrl(BuildConfig.BASE_URL)
         }
         handleIntent(intent)
@@ -147,11 +159,12 @@ class MainActivity : Activity() {
         foreground = false
         if (voice.isListening) voice.release().also { sendToPage(voiceEnded()) }
         webView.onPause()
-        CookieManager.getInstance().flush()
+        persistSessionCookie()
         super.onPause()
     }
 
     override fun onDestroy() {
+        connectivity.unregisterNetworkCallback(networkCallback)
         voice.release()
         root.removeView(webView)
         webView.destroy()
@@ -516,8 +529,51 @@ class MainActivity : Activity() {
     }
 
     private fun retryLoad() {
+        if (!isOnline()) {
+            Toast.makeText(this, R.string.still_offline, Toast.LENGTH_SHORT).show()
+            return
+        }
         showOffline(false)
         if (webView.url.isNullOrEmpty()) webView.loadUrl(BuildConfig.BASE_URL) else webView.reload()
+    }
+
+    private fun isOnline(): Boolean {
+        val network = connectivity.activeNetwork ?: return false
+        return connectivity.getNetworkCapabilities(network)
+            ?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
+    }
+
+    /** Reloads automatically when a connection comes back while the offline screen is up. */
+    private val networkCallback = object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: Network) {
+            runOnUiThread { if (offlineView.visibility == View.VISIBLE) retryLoad() }
+        }
+    }
+
+    // ---------------------------------------------------------------------------------
+    // Accounts
+    // ---------------------------------------------------------------------------------
+
+    /**
+     * A signed-in account is the PHP session (PHPSESSID). The server sends it as a
+     * browser-session cookie, which WebView drops when the app process ends, so users
+     * would be signed out every time Android closes the app. Re-store it as a persistent
+     * cookie, like a browser restoring its last session. How long the session stays valid
+     * is still decided by the server.
+     */
+    private fun persistSessionCookie() {
+        val cookies = CookieManager.getInstance()
+        val session = cookies.getCookie(BuildConfig.BASE_URL)
+            ?.split(";")
+            ?.map { it.trim() }
+            ?.firstOrNull { it.startsWith("$SESSION_COOKIE=") }
+        if (session != null) {
+            cookies.setCookie(
+                BuildConfig.BASE_URL,
+                "$session; Max-Age=$SESSION_COOKIE_MAX_AGE; Path=/; Secure; HttpOnly; SameSite=Lax"
+            )
+        }
+        cookies.flush()
     }
 
     // ---------------------------------------------------------------------------------
@@ -525,6 +581,10 @@ class MainActivity : Activity() {
     // ---------------------------------------------------------------------------------
 
     private inner class SynapseWebViewClient : WebViewClient() {
+        /** Pages and assets come from the app; api/<name>.php and everything else from the network. */
+        override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
+            website.intercept(request)
+
         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
             val uri = request.url
             if (isAppUrl(uri)) return false
@@ -629,6 +689,8 @@ class MainActivity : Activity() {
 
     private companion object {
         const val REQUEST_MICROPHONE = 1
+        const val SESSION_COOKIE = "PHPSESSID"
+        const val SESSION_COOKIE_MAX_AGE = 60 * 60 * 24 * 30
         const val EXTRA_SHORTCUT = "uk.co.trysynapse.app.SHORTCUT"
 
         /** Reports the web app's theme (body.light) now and whenever it changes. */

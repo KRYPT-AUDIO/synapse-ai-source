@@ -1,10 +1,26 @@
 # Synapse AI for Android
 
-A native Android app that runs the Synapse AI web app in a full-screen WebView.
+A native Android app that runs the Synapse AI web app in a full-screen WebView, with
+the website's front end **built into the APK**.
 
-The web app needs its PHP backend (sign-in, conversations, chat), so the app loads the
-**hosted site** instead of bundling the files. Any change deployed to the server
-shows up in the app straight away; only native changes need a new APK.
+- **Bundled UI:** every build copies `index.php` (converted to `index.html`) and the files
+  under `assets/` into the app (`bundleWebsite` in `app/build.gradle.kts`). The app runs the
+  HTML/CSS/JS in this repository, so app changes never wait for a server deploy.
+- **Real address:** the app still opens the site's own address (below). `BundledWebsite.kt`
+  answers page and asset requests from the APK.
+- **Live API:** `api/<name>.php` requests go to the server, same-origin, exactly as from the
+  website: same session cookie, same `X-Device-Token`, same localStorage. Sign-in, guest
+  conversations, history, settings and memories behave as they do on the site, and
+  people who used the previous app version keep their data.
+- **Server deploys:** the server only needs deploying for API (PHP) changes. Website-only
+  changes reach the app when you build a new APK.
+
+### Account sessions
+A signed-in account is the PHP session cookie (`PHPSESSID`). The server sends it as a
+browser-session cookie, which Android drops when it closes the app, so the app re-stores
+it as a 30-day cookie when it goes to the background (like a browser restoring its last
+session). The server's PHP session lifetime (`session.gc_maxlifetime`) still decides how
+long a sign-in lasts. Guests are identified by the device token, which persists.
 
 | Flavor | Loads | Package | App name |
 |---|---|---|---|
@@ -21,7 +37,7 @@ Both flavors can be installed side by side. The server URLs are set in `app/buil
   Explore/Library/Settings to Chat, then sends the app to the background.
 - Draws edge to edge and matches the status and navigation bars to the site's light or dark theme.
 - Hides the bottom tab bar while the keyboard is open.
-- Shows an offline screen with a retry button when the site can't be reached.
+- Shows an offline screen when there's no connection, and reloads by itself when the connection returns.
 - Adds `SynapseAndroid/<version>` to the user agent, so the server can detect the app.
 
 ### Device features (1.1.0)
@@ -39,10 +55,8 @@ The app does not declare the `CAMERA` permission on purpose. Photos are taken by
 phone's camera app through `ACTION_IMAGE_CAPTURE`, which needs no permission, and
 declaring `CAMERA` would make that intent require it. Photos never leave the phone.
 
-The buttons and hooks for these features live on the website in
-`assets/js/android-bridge.js`, loaded by `index.php`. That script does nothing in a
-normal browser. The server needs that file (and the matching `app.css`) deployed
-before the features appear in the app.
+The buttons and hooks for these features are in `assets/js/android-bridge.js`, which is
+bundled into the app. In a normal browser that script does nothing.
 
 ### Bridge contract
 - Page → app: `window.SynapseAndroid` with `capabilities()`, `startVoice()`, `stopVoice()`,
@@ -54,6 +68,10 @@ before the features appear in the app.
 ## Build
 Requirements: JDK 17 or newer, and the Android SDK (platform 36). Put the SDK path in
 `local.properties` (`sdk.dir=/path/to/Android/sdk`) or set `ANDROID_HOME`.
+
+`bundleWebsite` runs automatically before every build. It fails the build if
+`index.php` gains PHP it can't convert, or if it references a file under `assets/` that
+doesn't exist.
 
 ```sh
 cd android
