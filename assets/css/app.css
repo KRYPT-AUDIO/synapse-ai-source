@@ -43,6 +43,20 @@
     "Segoe UI", Helvetica, Arial, sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 
+  /* Type scale (DESIGN.md typography roles) */
+  --text-heading-m: 22px;
+  --text-heading-s: 18px;
+  --text-body-md: 16px;
+  --text-label: 14px;
+  --text-caption: 13px;
+  --tracking-body: -0.16px;
+  --tracking-heading: -0.18px;
+
+  /* Control sizes */
+  --control-sm: 32px;
+  --control-md: 40px;
+  --icon-sm: 16px;
+
   /* Radius */
   --rounded-xs: 4px;
   --rounded-sm: 6px;
@@ -686,6 +700,276 @@ svg {
   background: var(--soft-cloud);
 }
 
+/* Rendered markdown */
+.message-content h3,
+.message-content h4,
+.message-content h5,
+.message-content h6 {
+  margin: var(--space-xl) 0 var(--space-xxs);
+  color: var(--ink);
+  font-weight: 500;
+  line-height: 1.32;
+  letter-spacing: var(--tracking-heading);
+}
+
+.message-content h3 { font-size: var(--text-heading-m); }
+.message-content h4 { font-size: var(--text-heading-s); }
+.message-content h5,
+.message-content h6 { font-size: var(--text-body-md); font-weight: 600; }
+
+.message-content > :first-child {
+  margin-top: 0;
+}
+
+.message-content ul,
+.message-content ol {
+  margin: 0 0 var(--space-sm);
+  padding-left: var(--space-xl);
+}
+
+.message-content li {
+  margin: var(--space-xxs) 0 0;
+  padding-left: 2px;
+}
+
+.message-content li > ul,
+.message-content li > ol {
+  margin-bottom: 0;
+}
+
+.message-content blockquote {
+  margin: var(--space-sm) 0;
+  padding: 0 0 0 var(--space-md);
+  border-left: 2px solid var(--hairline);
+  color: var(--charcoal);
+}
+
+.message-content hr {
+  height: 1px;
+  margin: var(--space-xl) 0;
+  border: 0;
+  background: var(--hairline);
+}
+
+.message-content del {
+  color: var(--steel);
+}
+
+.message-content .table-wrap {
+  margin: var(--space-sm) 0;
+  overflow-x: auto;
+}
+
+.message-content table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--text-label);
+  letter-spacing: 0;
+}
+
+.message-content th,
+.message-content td {
+  padding: var(--space-xxs) var(--space-sm);
+  border-bottom: 1px solid var(--hairline);
+  text-align: left;
+  vertical-align: top;
+}
+
+.message-content th {
+  color: var(--ink);
+  font-weight: 500;
+}
+
+.message-content td {
+  color: var(--charcoal);
+}
+
+/* Code blocks: a soft-cloud card with a header for language + copy */
+.code-block {
+  margin: var(--space-sm) 0;
+  overflow: hidden;
+  border: 1px solid var(--hairline);
+  border-radius: var(--rounded-sm);
+  background: var(--soft-cloud);
+}
+
+.code-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-sm);
+  padding: var(--space-xxs) var(--space-xxs) var(--space-xxs) var(--space-md);
+  border-bottom: 1px solid var(--hairline);
+}
+
+.code-language {
+  color: var(--steel);
+  font-size: var(--text-caption);
+  font-weight: 500;
+  line-height: 1;
+}
+
+.code-copy {
+  height: var(--control-sm);
+  padding: 0 var(--space-sm);
+  border: 0;
+  border-radius: var(--rounded-full);
+  background: transparent;
+  color: var(--graphite);
+  font: inherit;
+  font-size: var(--text-caption);
+  font-weight: 500;
+  line-height: 1;
+  cursor: pointer;
+  transition: background-color 0.15s, color 0.15s;
+}
+
+.code-copy:hover {
+  background: var(--soft-cloud-strong);
+  color: var(--ink);
+}
+
+.message-content .code-block pre {
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+}
+
+/* Syntax colours stay inside the monochrome palette: weight and grey carry it. */
+.tok-keyword { color: var(--ink); font-weight: 600; }
+.tok-string { color: var(--graphite); }
+.tok-number { color: var(--charcoal); }
+.tok-comment { color: var(--steel); font-style: italic; }
+
+/* Message actions: copy, regenerate, edit */
+.message-actions {
+  display: flex;
+  gap: 2px;
+  min-height: var(--control-sm);
+  margin-top: var(--space-xxs);
+  margin-left: calc(var(--space-xxs) * -1);
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+
+.message.user .message-actions {
+  margin-left: 0;
+}
+
+.message:hover .message-actions,
+.message:focus-within .message-actions,
+.message:last-child .message-actions {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .message-actions { opacity: 1; }
+}
+
+.message-actions:empty {
+  visibility: hidden;
+}
+
+.message-action {
+  width: var(--control-sm);
+  height: var(--control-sm);
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: var(--rounded-full);
+  background: transparent;
+  color: var(--steel);
+  cursor: pointer;
+  transition: background-color 0.15s, color 0.15s;
+}
+
+.message-action:hover,
+.message-action:focus-visible {
+  background: var(--soft-cloud);
+  color: var(--ink);
+}
+
+.message-action svg {
+  width: var(--icon-sm);
+  height: var(--icon-sm);
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.message.stopped .message-actions::after {
+  content: "Stopped";
+  align-self: center;
+  margin-left: var(--space-xxs);
+  color: var(--steel);
+  font-size: var(--text-caption);
+  font-weight: 500;
+}
+
+/* Editing the last user message in place */
+.message.editing .message-content {
+  display: block;
+  padding: var(--space-sm);
+  border: 1px solid var(--hairline);
+  border-radius: var(--rounded-sm);
+  background: var(--canvas);
+}
+
+.message-edit-input {
+  width: 100%;
+  min-height: var(--space-section-sm);
+  max-height: calc(var(--space-section) * 4);
+  padding: var(--space-xxs);
+  border: 0;
+  outline: 0;
+  resize: none;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: var(--text-body-md);
+  line-height: 1.5;
+  letter-spacing: var(--tracking-body);
+}
+
+.message-edit-controls {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-xxs);
+  margin-top: var(--space-xxs);
+}
+
+.message-edit-controls button {
+  height: var(--control-md);
+  padding: 0 var(--space-lg);
+  border: 0;
+  border-radius: var(--rounded-full);
+  font: inherit;
+  font-size: var(--text-label);
+  font-weight: 500;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.message-edit-controls .button-secondary {
+  background: var(--soft-cloud);
+  color: var(--ink);
+}
+
+.message-edit-controls .button-primary {
+  background: var(--primary);
+  color: var(--on-primary);
+}
+
+.message-content :focus-visible,
+.message-action:focus-visible,
+.code-copy:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
 .message.error .message-content {
   color: var(--danger);
 }
@@ -897,8 +1181,18 @@ svg {
   opacity: 0.8;
 }
 
-.send-button.loading svg {
-  animation: pulse 1.2s infinite ease-in-out;
+/* While a reply streams, the send button turns into a stop button:
+   the arrow is hidden and a filled square is drawn in its place. */
+.send-button.stop svg {
+  display: none;
+}
+
+.send-button.stop::before {
+  content: "";
+  width: var(--space-sm);
+  height: var(--space-sm);
+  border-radius: var(--rounded-xs);
+  background: currentColor;
 }
 
 .footer-note {
