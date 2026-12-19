@@ -33,14 +33,253 @@
     setTimeout(() => toast.classList.remove('show'), 3200);
   }
 
-  function formatText(text) {
-    let output = esc(text);
-    output = output.replace(/```([\s\S]*?)```/g, '<pre><code>$1</code></pre>');
-    output = output.replace(/`([^`]+)`/g, '<code>$1</code>');
-    output = output.replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>');
-    output = output.replace(/\*(.*?)\*/g, '<em>$1</em>');
-    output = output.replace(/\n/g, '<br>');
-    return output;
+  /* ---------- Markdown ----------
+     A small renderer for the markdown chat models write. Every piece of text
+     is escaped before any tag is added, so model output can never inject HTML.
+     It copes with unfinished input (an open code fence mid-stream). */
+
+  function renderInline(text) {
+    const codeSpans = [];
+    let output = text.replace(/`([^`\n]+)`/g, (_, code) => {
+      codeSpans.push(`<code>${esc(code)}</code>`);
+      return `\u0000${codeSpans.length - 1}\u0000`;
+    });
+
+    output = esc(output);
+    output = output.replace(
+      /\[([^\]\n]+)\]\((https?:\/\/[^\s)]+|mailto:[^\s)]+)\)/g,
+      '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>'
+    );
+    output = output.replace(
+      /(^|[\s(])(https?:\/\/[^\s<)]+[^\s<).,;:!?'"])/g,
+      '$1<a href="$2" target="_blank" rel="noopener noreferrer">$2</a>'
+    );
+    output = output.replace(/\*\*(?=\S)([\s\S]*?\S)\*\*/g, '<strong>$1</strong>');
+    output = output.replace(/__(?=\S)([\s\S]*?\S)__/g, '<strong>$1</strong>');
+    output = output.replace(/(^|[^*\w])\*(?=\S)([^*\n]*?\S)\*(?!\*)/g, '$1<em>$2</em>');
+    output = output.replace(/(^|[^_\w])_(?=\S)([^_\n]*?\S)_(?![_\w])/g, '$1<em>$2</em>');
+    output = output.replace(/~~(?=\S)([\s\S]*?\S)~~/g, '<del>$1</del>');
+
+    return output.replace(/\u0000(\d+)\u0000/g, (_, index) => codeSpans[Number(index)]);
+  }
+
+  const keywordPattern = new RegExp('^(?:' + [
+    'abstract', 'and', 'as', 'async', 'await', 'break', 'case', 'catch', 'class', 'const',
+    'continue', 'def', 'default', 'del', 'do', 'echo', 'elif', 'else', 'enum', 'except',
+    'export', 'extends', 'false', 'False', 'final', 'finally', 'fn', 'for', 'foreach',
+    'from', 'func', 'function', 'global', 'go', 'if', 'impl', 'implements', 'import', 'in',
+    'interface', 'is', 'lambda', 'let', 'match', 'mut', 'new', 'nil', 'None', 'not', 'null',
+    'or', 'package', 'pass', 'private', 'protected', 'pub', 'public', 'raise', 'readonly',
+    'require', 'return', 'self', 'static', 'struct', 'super', 'switch', 'this', 'throw',
+    'true', 'True', 'try', 'type', 'typeof', 'undefined', 'use', 'var', 'void', 'while',
+    'with', 'yield', 'SELECT', 'FROM', 'WHERE', 'INSERT', 'INTO', 'VALUES', 'UPDATE', 'SET',
+    'DELETE', 'CREATE', 'TABLE', 'JOIN', 'ON', 'ORDER', 'BY', 'GROUP', 'LIMIT', 'AND', 'OR', 'NOT'
+  ].join('|') + ')$');
+
+  // Comments, strings, numbers and words, in that order of priority.
+  const tokenPattern = /(\/\*[\s\S]*?(?:\*\/|$)|\/\/[^\n]*|<!--[\s\S]*?(?:-->|$)|#[^\n]*|--[^\n]*)|("(?:\\.|[^"\\\n])*"?|'(?:\\.|[^'\\\n])*'?|`(?:\\.|[^`\\])*`?)|(\b\d+(?:\.\d+)?\b)|([A-Za-z_$][\w$]*)/g;
+  const hashCommentLanguages = /^(py|python|sh|bash|shell|zsh|rb|ruby|r|yaml|yml|toml|ini|conf|perl|php|dockerfile|makefile)$/i;
+  const dashCommentLanguages = /^(sql|lua|haskell|hs)$/i;
+
+  function highlightCode(code, language) {
+    const allowHash = hashCommentLanguages.test(language);
+    const allowDash = dashCommentLanguages.test(language);
+    let output = '';
+    let last = 0;
+
+    code.replace(tokenPattern, (match, comment, string, number, word, offset) => {
+      let className = '';
+
+      if (comment) {
+        const isHash = match.startsWith('#');
+        const isDash = match.startsWith('--');
+        if ((isHash && !allowHash) || (isDash && !allowDash)) return match;
+        className = 'tok-comment';
+      } else if (string) {
+        className = 'tok-string';
+      } else if (number) {
+        className = 'tok-number';
+      } else if (word && keywordPattern.test(word)) {
+        className = 'tok-keyword';
+      } else {
+        return match;
+      }
+
+      output += esc(code.slice(last, offset)) + `<span class="${className}">${esc(match)}</span>`;
+      last = offset + match.length;
+      return match;
+    });
+
+    return output + esc(code.slice(last));
+  }
+
+  function renderCodeBlock(code, language) {
+    const label = language ? esc(language) : 'code';
+    return `<div class="code-block">
+      <div class="code-head">
+        <span class="code-language">${label}</span>
+        <button type="button" class="code-copy" data-copy-code>Copy</button>
+      </div>
+      <pre><code>${highlightCode(code, language)}</code></pre>
+    </div>`;
+  }
+
+  function renderList(lines) {
+    // Each line: { indent, ordered, text, start }. Nesting follows indentation.
+    let html = '';
+    const stack = [];
+
+    lines.forEach(line => {
+      while (stack.length && line.indent < stack[stack.length - 1].indent) {
+        html += `</li></${stack.pop().tag}>`;
+      }
+
+      const top = stack[stack.length - 1];
+      const tag = line.ordered ? 'ol' : 'ul';
+
+      if (!top || line.indent > top.indent) {
+        const start = line.ordered && line.start !== 1 ? ` start="${line.start}"` : '';
+        html += `<${tag}${start}>`;
+        stack.push({ indent: line.indent, tag });
+      } else {
+        html += '</li>';
+      }
+
+      html += `<li>${renderInline(line.text)}`;
+    });
+
+    while (stack.length) html += `</li></${stack.pop().tag}>`;
+    return html;
+  }
+
+  function renderTable(rows) {
+    const cells = row => row.trim().replace(/^\||\|$/g, '').split('|').map(cell => cell.trim());
+    const header = cells(rows[0]);
+    const body = rows.slice(2).map(cells);
+
+    return `<div class="table-wrap"><table>
+      <thead><tr>${header.map(cell => `<th>${renderInline(cell)}</th>`).join('')}</tr></thead>
+      <tbody>${body.map(row => `<tr>${header.map((_, i) => `<td>${renderInline(row[i] || '')}</td>`).join('')}</tr>`).join('')}</tbody>
+    </table></div>`;
+  }
+
+  function renderMarkdown(source) {
+    const lines = String(source).replace(/\r\n?/g, '\n').split('\n');
+    const listItem = /^(\s*)([-*+]|(\d+)[.)])\s+(.*)$/;
+    const tableDivider = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/;
+    const tableStart = index => lines[index].includes('|') && index + 1 < lines.length && tableDivider.test(lines[index + 1]);
+    let html = '';
+    let i = 0;
+
+    while (i < lines.length) {
+      const line = lines[i];
+
+      const fence = line.match(/^\s*(```|~~~)\s*([\w+#.-]*)/);
+      if (fence) {
+        const code = [];
+        i++;
+        while (i < lines.length && !lines[i].trim().startsWith(fence[1])) code.push(lines[i++]);
+        i++;
+        html += renderCodeBlock(code.join('\n'), fence[2]);
+        continue;
+      }
+
+      if (!line.trim()) {
+        i++;
+        continue;
+      }
+
+      const heading = line.match(/^(#{1,6})\s+(.*?)\s*#*$/);
+      if (heading) {
+        const level = Math.min(heading[1].length + 2, 6);
+        html += `<h${level}>${renderInline(heading[2])}</h${level}>`;
+        i++;
+        continue;
+      }
+
+      if (/^\s*([-*_])(\s*\1){2,}\s*$/.test(line)) {
+        html += '<hr>';
+        i++;
+        continue;
+      }
+
+      if (/^\s*>/.test(line)) {
+        const quote = [];
+        while (i < lines.length && /^\s*>/.test(lines[i])) {
+          quote.push(lines[i++].replace(/^\s*>\s?/, ''));
+        }
+        html += `<blockquote>${renderMarkdown(quote.join('\n'))}</blockquote>`;
+        continue;
+      }
+
+      if (tableStart(i)) {
+        const rows = [];
+        while (i < lines.length && lines[i].includes('|')) rows.push(lines[i++]);
+        html += renderTable(rows);
+        continue;
+      }
+
+      if (listItem.test(line)) {
+        const items = [];
+        while (i < lines.length) {
+          const match = lines[i].match(listItem);
+          if (match) {
+            items.push({
+              indent: match[1].replace(/\t/g, '    ').length,
+              ordered: Boolean(match[3]),
+              start: Number(match[3] || 1),
+              text: match[4]
+            });
+            i++;
+          } else if (lines[i].trim() && /^\s{2,}/.test(lines[i]) && items.length) {
+            // A wrapped continuation line belongs to the previous item.
+            items[items.length - 1].text += ' ' + lines[i++].trim();
+          } else {
+            break;
+          }
+        }
+        html += renderList(items);
+        continue;
+      }
+
+      const paragraph = [];
+      while (
+        i < lines.length &&
+        lines[i].trim() &&
+        !/^\s*(```|~~~|>|#{1,6}\s)/.test(lines[i]) &&
+        !listItem.test(lines[i]) &&
+        !tableStart(i)
+      ) {
+        paragraph.push(lines[i++]);
+      }
+      if (!paragraph.length) paragraph.push(lines[i++]); // Always make progress.
+      html +=`<p>${paragraph.map(renderInline).join('<br>')}</p>`;
+    }
+
+    return html;
+  }
+
+  function renderPlain(text) {
+    return esc(text).replace(/\n/g, '<br>');
+  }
+
+  async function copyText(text) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      // Clipboard API needs a secure context; fall back to a hidden textarea.
+      const area = document.createElement('textarea');
+      area.value = text;
+      area.setAttribute('readonly', '');
+      area.style.position = 'fixed';
+      area.style.opacity = '0';
+      document.body.appendChild(area);
+      area.select();
+      const copied = document.execCommand('copy');
+      area.remove();
+      return copied;
+    }
   }
 
   function apiHeaders() {
@@ -260,12 +499,12 @@
               <div class="message-stats-row"><span>Generation speed</span><strong data-stat="speed">--</strong></div>
             </div>` : ''}
         </div>
-        <div class="message-content">${
-          pending
-            ? '<span class="typing"><i></i><i></i><i></i></span>'
-            : formatText(text)
-        }</div>
+        <div class="message-content"></div>
+        <div class="message-actions"></div>
       </div>`;
+
+    element.dataset.role = role;
+    setMessageText(element, text, pending);
 
     const timerButton = element.querySelector('.message-time');
     if (timerButton) {
@@ -280,14 +519,154 @@
     }
 
     messages.appendChild(element);
+    refreshMessageActions();
     scrollBottom();
     return element;
   }
 
-  function scrollBottom() {
+  // The raw text is kept on the element, so Copy and Edit use the original markdown.
+  function setMessageText(element, text, pending = false) {
+    const content = element.querySelector('.message-content');
+    element.rawText = text;
+
+    if (pending && !text) {
+      content.innerHTML = '<span class="typing"><i></i><i></i><i></i></span>';
+    } else if (element.dataset.role === 'assistant') {
+      content.innerHTML = renderMarkdown(text);
+    } else {
+      content.innerHTML = renderPlain(text);
+    }
+  }
+
+  const icons = {
+    copy: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h8"/></svg>',
+    check: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 5 5L20 7"/></svg>',
+    regenerate: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg>',
+    edit: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16v4Z"/><path d="m13.5 6.5 4 4"/></svg>'
+  };
+
+  function actionButton(name, label, handler) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'message-action';
+    button.dataset.action = name;
+    button.title = label;
+    button.setAttribute('aria-label', label);
+    button.innerHTML = icons[name];
+    button.addEventListener('click', handler);
+    return button;
+  }
+
+  function flashCopied(button) {
+    button.innerHTML = icons.check;
+    button.title = 'Copied';
+    setTimeout(() => {
+      button.innerHTML = icons.copy;
+      button.title = 'Copy';
+    }, 1500);
+  }
+
+  /* Copy sits on every finished message. Regenerate sits on the reply to the
+     latest user message (or on the error shown in its place), and Edit on the
+     latest user message, because those are the turns the server can redo. */
+  function refreshMessageActions() {
+    const all = [...messages.querySelectorAll('.message')];
+    const lastUser = all.filter(item => item.dataset.role === 'user').pop();
+    const lastReply = lastUser && all.slice(all.indexOf(lastUser) + 1)
+      .find(item => item.dataset.role === 'assistant' || item.dataset.role === 'error');
+
+    all.forEach(element => {
+      const bar = element.querySelector('.message-actions');
+      if (!bar) return;
+      bar.innerHTML = '';
+
+      if (busy || element.classList.contains('pending') || element.classList.contains('editing')) return;
+
+      const role = element.dataset.role;
+
+      if (role !== 'error') {
+        bar.append(actionButton('copy', 'Copy', async event => {
+          const button = event.currentTarget;
+          if (await copyText(element.rawText || '')) flashCopied(button);
+          else showToast('Could not copy.');
+        }));
+      }
+
+      if (element === lastReply) {
+        bar.append(actionButton('regenerate', role === 'error' ? 'Try again' : 'Regenerate', () => {
+          generate({ action: 'regenerate' });
+        }));
+      }
+
+      if (element === lastUser) {
+        bar.append(actionButton('edit', 'Edit message', () => startEditing(element)));
+      }
+    });
+  }
+
+  function startEditing(element) {
+    if (busy) return;
+
+    element.classList.add('editing');
+    refreshMessageActions();
+
+    const content = element.querySelector('.message-content');
+    content.innerHTML = `
+      <textarea class="message-edit-input" aria-label="Edit your message" maxlength="12000"></textarea>
+      <div class="message-edit-controls">
+        <button type="button" class="button-secondary" data-edit-cancel>Cancel</button>
+        <button type="button" class="button-primary" data-edit-save>Send</button>
+      </div>`;
+
+    const input = content.querySelector('textarea');
+    input.value = element.rawText || '';
+
+    const fit = () => {
+      input.style.height = 'auto';
+      input.style.height = input.scrollHeight + 'px';
+    };
+
+    const finish = () => {
+      element.classList.remove('editing');
+      setMessageText(element, element.rawText);
+      refreshMessageActions();
+    };
+
+    const save = () => {
+      const value = input.value.trim();
+      if (!value) return showToast('Write a message first.');
+      element.classList.remove('editing');
+      if (value === element.rawText) return finish();
+      generate({ action: 'edit', message: value });
+    };
+
+    input.addEventListener('input', fit);
+    input.addEventListener('keydown', event => {
+      if (event.key === 'Enter' && !event.shiftKey) {
+        event.preventDefault();
+        save();
+      } else if (event.key === 'Escape') {
+        event.stopPropagation();
+        finish();
+      }
+    });
+    content.querySelector('[data-edit-cancel]').addEventListener('click', finish);
+    content.querySelector('[data-edit-save]').addEventListener('click', save);
+
+    fit();
+    input.focus();
+    input.setSelectionRange(input.value.length, input.value.length);
+  }
+
+  function nearBottom() {
+    const area = $('#chatArea');
+    return area.scrollHeight - area.scrollTop - area.clientHeight < 120;
+  }
+
+  function scrollBottom(smooth = true) {
     $('#chatArea').scrollTo({
       top: $('#chatArea').scrollHeight,
-      behavior: 'smooth'
+      behavior: smooth ? 'smooth' : 'auto'
     });
   }
 
@@ -299,8 +678,11 @@
   function updateControls() {
     const length = prompt.value.length;
     charCount.textContent = `${length.toLocaleString()} / 12000`;
-    sendButton.disabled = busy || !prompt.value.trim();
-    sendButton.classList.toggle('loading', busy);
+    // While a reply is streaming, the send button becomes a Stop button.
+    sendButton.disabled = !busy && !prompt.value.trim();
+    sendButton.classList.toggle('stop', busy);
+    sendButton.setAttribute('aria-label', busy ? 'Stop generating' : 'Send message');
+    sendButton.title = busy ? 'Stop generating' : '';
     resize();
   }
 
@@ -584,15 +966,120 @@
     }
   }
 
-  async function send(text) {
+  function applyStats(element, data) {
+    const timing = element.querySelector('.message-time');
+    const generationTime = Number(data.generation_time_ms);
+
+    if (!timing || !Number.isFinite(generationTime) || generationTime < 0) return;
+
+    const stats = data.ollama_stats || {};
+    const panel = element.querySelector('.message-stats');
+
+    timing.textContent = `${(generationTime / 1000).toFixed(2)}s`;
+    timing.hidden = false;
+
+    if (!panel) return;
+
+    const values = {
+      total: `${(generationTime / 1000).toFixed(2)}s`,
+      load: `${Number(stats.load_ms || 0).toFixed(2)} ms`,
+      prompt: `${Number(stats.prompt_eval_ms || 0).toFixed(2)} ms`,
+      generation: `${Number(stats.generation_ms || 0).toFixed(2)} ms`,
+      input: Number(stats.prompt_tokens || 0).toLocaleString(),
+      output: Number(stats.generated_tokens || 0).toLocaleString(),
+      speed: `${Number(stats.tokens_per_second || 0).toFixed(2)} tokens/s`
+    };
+
+    Object.entries(values).forEach(([key, value]) => {
+      const field = panel.querySelector(`[data-stat="${key}"]`);
+      if (field) field.textContent = value;
+    });
+  }
+
+  /* Read the chat endpoint's newline-delimited JSON stream, calling onEvent for
+     each event. Errors raised before streaming starts arrive as plain JSON. */
+  async function streamChat(payload, signal, onEvent) {
+    const response = await fetch('api/chat.php', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { ...apiHeaders(), Accept: 'application/x-ndjson' },
+      body: JSON.stringify({ ...payload, stream: true }),
+      signal
+    });
+
+    const type = response.headers.get('Content-Type') || '';
+
+    if (!response.ok || !type.includes('ndjson') || !response.body) {
+      const data = await response.json().catch(() => ({}));
+      throw new Error(data.error || `Request failed (${response.status})`);
+    }
+
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+
+    for (;;) {
+      const { value, done } = await reader.read();
+      buffer += decoder.decode(value || new Uint8Array(), { stream: !done });
+
+      let newline;
+      while ((newline = buffer.indexOf('\n')) !== -1) {
+        const line = buffer.slice(0, newline).trim();
+        buffer = buffer.slice(newline + 1);
+        if (line) onEvent(JSON.parse(line));
+      }
+
+      if (done) break;
+    }
+  }
+
+  let activeRequest = null;
+
+  function stopGenerating() {
+    if (activeRequest) activeRequest.abort();
+  }
+
+  // Remove every message shown after the given one (replies being redone).
+  function removeMessagesAfter(element) {
+    while (element && element.nextElementSibling) element.nextElementSibling.remove();
+  }
+
+  /**
+   * Ask for a reply and stream it into the chat.
+   *   send:       a new user message
+   *   regenerate: answer the latest user message again
+   *   edit:       replace the latest user message, then answer it
+   */
+  async function generate({ action = 'send', message = '' }) {
     if (busy) return;
 
-    const value = (text ?? prompt.value).trim();
-    if (!value) return;
+    const value = message.trim();
+    if (action !== 'regenerate' && !value) return;
+    if (action !== 'send' && !currentConversationId) return;
+
+    // Close any edit box left open: once a new turn starts it would edit the wrong message.
+    messages.querySelectorAll('.message.editing').forEach(element => {
+      element.classList.remove('editing');
+      setMessageText(element, element.rawText);
+    });
 
     busy = true;
-    prompt.value = '';
     updateControls();
+    refreshMessageActions();
+
+    let pending = null;
+    let reply = '';
+    let stopped = false;
+    let frame = 0;
+    const controller = new AbortController();
+    activeRequest = controller;
+
+    const paint = () => {
+      frame = 0;
+      const follow = nearBottom();
+      setMessageText(pending, reply, true);
+      if (follow) scrollBottom(false);
+    };
 
     try {
       if (!currentConversationId) {
@@ -602,82 +1089,109 @@
       }
 
       const conversationId = currentConversationId;
+      const userElements = [...messages.querySelectorAll('.message[data-role="user"]')];
+      const lastUser = userElements[userElements.length - 1];
 
-      appendMessage('user', value);
-      turns.push({ role: 'user', content: value });
+      if (action === 'send') {
+        appendMessage('user', value);
+        turns.push({ role: 'user', content: value });
+      } else {
+        if (!lastUser) throw new Error('There is no message to answer again.');
+        removeMessagesAfter(lastUser);
 
-      cacheConversation({
-        id: conversationId,
-        title: value.replace(/\s+/g, ' ').slice(0, 65),
-        messages: turns
-      });
+        const lastUserTurn = turns.map(turn => turn.role).lastIndexOf('user');
+        turns = turns.slice(0, lastUserTurn + 1);
 
-      const pending = appendMessage('assistant', '', true);
-
-      const data = await api('api/chat.php', {
-        message: value,
-        conversation_id: conversationId,
-        preferences: settings
-      });
-
-      if (data.conversation_id) {
-        currentConversationId = data.conversation_id;
-        localStorage.setItem('synapse_active_conversation', currentConversationId);
-      }
-
-      pending.classList.remove('pending');
-      pending.querySelector('.message-content').innerHTML = formatText(data.reply);
-
-      const timing = pending.querySelector('.message-time');
-      const generationTime = Number(data.generation_time_ms);
-
-      if (timing && Number.isFinite(generationTime) && generationTime >= 0) {
-        const stats = data.ollama_stats || {};
-        const panel = pending.querySelector('.message-stats');
-
-        timing.textContent = `${(generationTime / 1000).toFixed(2)}s`;
-        timing.hidden = false;
-
-        if (panel) {
-          const values = {
-            total: `${(generationTime / 1000).toFixed(2)}s`,
-            load: `${Number(stats.load_ms || 0).toFixed(2)} ms`,
-            prompt: `${Number(stats.prompt_eval_ms || 0).toFixed(2)} ms`,
-            generation: `${Number(stats.generation_ms || 0).toFixed(2)} ms`,
-            input: Number(stats.prompt_tokens || 0).toLocaleString(),
-            output: Number(stats.generated_tokens || 0).toLocaleString(),
-            speed: `${Number(stats.tokens_per_second || 0).toFixed(2)} tokens/s`
-          };
-
-          Object.entries(values).forEach(([key, value]) => {
-            const field = panel.querySelector(`[data-stat="${key}"]`);
-            if (field) field.textContent = value;
-          });
+        if (action === 'edit') {
+          setMessageText(lastUser, value);
+          turns[turns.length - 1] = { role: 'user', content: value };
         }
       }
 
-      turns.push({ role: 'assistant', content: data.reply });
+      cacheConversation({
+        id: conversationId,
+        title: conversations.find(c => c.id === conversationId)?.title ||
+          (turns.find(turn => turn.role === 'user')?.content || value).replace(/\s+/g, ' ').slice(0, 65),
+        messages: turns
+      });
+
+      pending = appendMessage('assistant', '', true);
+      let finalData = null;
+
+      try {
+        await streamChat({
+          action,
+          message: value,
+          conversation_id: conversationId,
+          preferences: settings
+        }, controller.signal, event => {
+          if (event.type === 'delta') {
+            reply += event.text;
+            if (!frame) frame = requestAnimationFrame(paint);
+          } else if (event.type === 'done') {
+            finalData = event;
+          } else if (event.type === 'error') {
+            throw new Error(event.error || 'The reply could not be completed.');
+          }
+        });
+      } catch (error) {
+        if (error.name !== 'AbortError') throw error;
+        stopped = true;
+      }
+
+      if (frame) cancelAnimationFrame(frame);
+
+      if (!finalData && !stopped) {
+        throw new Error('The connection closed before the reply finished.');
+      }
+
+      reply = finalData ? finalData.reply : reply.trim();
+
+      // Stopped before any text arrived: the server saved nothing, so show nothing.
+      if (!reply) {
+        pending.remove();
+        pending = null;
+        showToast('Reply stopped.');
+      } else {
+        pending.classList.remove('pending');
+        setMessageText(pending, reply);
+        if (finalData) applyStats(pending, finalData);
+        if (stopped) pending.classList.add('stopped');
+        turns.push({ role: 'assistant', content: reply });
+      }
 
       cacheConversation({
-        id: currentConversationId,
-        title: conversations.find(c => c.id === currentConversationId)?.title ||
-          value.replace(/\s+/g, ' ').slice(0, 65),
+        id: conversationId,
+        title: conversations.find(c => c.id === conversationId)?.title ||
+          (turns.find(turn => turn.role === 'user')?.content || value).replace(/\s+/g, ' ').slice(0, 65),
         messages: turns
       });
 
       await refreshHistory();
-      scrollBottom();
     } catch (error) {
-      const pending = messages.querySelector('.message.pending');
+      if (frame) cancelAnimationFrame(frame);
       if (pending) pending.remove();
 
       appendMessage('error', error.message || 'Something went wrong. Please try again.');
       showToast('Message could not be sent');
     } finally {
+      activeRequest = null;
       busy = false;
       updateControls();
+      refreshMessageActions();
       prompt.focus();
     }
+  }
+
+  function send(text) {
+    if (busy) return;
+
+    const value = (text ?? prompt.value).trim();
+    if (!value) return;
+
+    prompt.value = '';
+    updateControls();
+    generate({ action: 'send', message: value });
   }
 
   function openAccount() {
@@ -824,7 +1338,21 @@
     updateControls();
   }
 
-  sendButton.addEventListener('click', () => send());
+  sendButton.addEventListener('click', () => (busy ? stopGenerating() : send()));
+
+  // Copy buttons on code blocks (rendered as HTML, so handled by delegation).
+  messages.addEventListener('click', async event => {
+    const button = event.target.closest('[data-copy-code]');
+    if (!button) return;
+
+    const code = button.closest('.code-block')?.querySelector('code');
+    if (code && await copyText(code.textContent)) {
+      button.textContent = 'Copied';
+      setTimeout(() => { button.textContent = 'Copy'; }, 1500);
+    } else {
+      showToast('Could not copy.');
+    }
+  });
 
   prompt.addEventListener('input', updateControls);
 
