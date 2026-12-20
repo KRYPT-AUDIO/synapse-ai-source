@@ -400,6 +400,93 @@
       </a>`).join('') + '</div>';
   }
 
+  /* ---------- Plan & usage ---------- */
+
+  let lastUsage = null;
+
+  // "at 15:42", or "on Tuesday at 09:10" when it's not today.
+  function formatResetTime(iso) {
+    if (!iso) return '';
+    const date = new Date(iso);
+    if (Number.isNaN(date.getTime())) return '';
+    const time = date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    const sameDay = date.toDateString() === new Date().toDateString();
+    return sameDay ? `at ${time}` : `on ${date.toLocaleDateString([], { weekday: 'long' })} at ${time}`;
+  }
+
+  function meter(left, bar, reset, part) {
+    if (part.limit === null) {
+      $(left).textContent = 'Unlimited';
+      $(bar).style.width = '0';
+      $(reset).textContent = '';
+      return;
+    }
+    $(left).textContent = `${part.remaining} of ${part.limit} left`;
+    $(bar).style.width = `${part.limit ? Math.min(100, (part.used / part.limit) * 100) : 100}%`;
+    $(reset).textContent = part.used && part.resets_at
+      ? `${part.remaining ? 'Next message frees up' : 'More messages'} ${formatResetTime(part.resets_at)}`
+      : '';
+  }
+
+  function renderUsage(usage, plans) {
+    if (!usage) return;
+    lastUsage = usage;
+    const messagesPart = usage.messages;
+
+    if (usage.plan) {
+      $('#planName').textContent = `${usage.plan.name} plan`;
+      $('#planSummary').textContent = messagesPart.limit === null
+        ? 'Unlimited messages'
+        : `${messagesPart.limit} messages every ${messagesPart.window_hours} hours` +
+          (usage.smart.limit ? `, plus ${usage.smart.limit} Smart messages a day` : '');
+    } else {
+      $('#planName').textContent = 'Unlimited';
+      $('#planSummary').textContent = 'No plan limits are set up.';
+    }
+
+    meter('#messagesLeft', '#messagesBar', '#messagesReset', messagesPart);
+    $('#smartMeter').hidden = !usage.smart.limit;
+    if (usage.smart.limit) meter('#smartLeft', '#smartBar', '#smartReset', usage.smart);
+
+    if (plans) {
+      $('#planList').innerHTML = plans.map(plan => {
+        const current = usage.plan && usage.plan.code === plan.code;
+        const price = plan.price_pence ? `£${(plan.price_pence / 100).toFixed(2)}/month` : 'Free';
+        const features = [
+          plan.messages === null ? 'Unlimited messages' : `${plan.messages} messages every ${plan.window_hours} hours`,
+          plan.smart_per_day ? `${plan.smart_per_day} Smart messages a day` : 'Auto and Fast models',
+          plan.description
+        ].filter(Boolean);
+        return `<div class="plan-card${current ? ' current' : ''}">
+          <div class="plan-card-head"><b>${esc(plan.name)}</b><span class="plan-price">${esc(price)}</span></div>
+          <ul>${features.map(item => `<li>${esc(item)}</li>`).join('')}</ul>
+          <span class="plan-tag">${current ? 'Your plan' : 'Upgrades coming soon'}</span>
+        </div>`;
+      }).join('');
+    }
+
+    // A quiet note under the message box when only a few messages are left.
+    const note = $('#usageNote');
+    const left = messagesPart.remaining;
+    if (left !== null && left <= 5) {
+      note.textContent = left === 0
+        ? `You’ve used all your messages for now. More ${formatResetTime(messagesPart.resets_at)}.`
+        : `${left} message${left === 1 ? '' : 's'} left in this ${messagesPart.window_hours}-hour window.`;
+      note.hidden = false;
+    } else {
+      note.hidden = true;
+    }
+  }
+
+  async function loadUsage() {
+    try {
+      const data = await api('api/usage.php', { action: 'status' });
+      renderUsage(data.usage, data.plans);
+    } catch (error) {
+      console.warn('Could not load usage:', error);
+    }
+  }
+
   const icons = {
     copy: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h8"/></svg>',
     check: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 5 5L20 7"/></svg>',
@@ -824,6 +911,7 @@
     });
 
     localStorage.setItem('synapse_active_page', page);
+    if (page === 'settings') loadUsage();
   }
 
   async function createConversation() {
@@ -1011,7 +1099,13 @@
 
     if (!response.ok || !type.includes('ndjson') || !response.body) {
       const data = await response.json().catch(() => ({}));
-      throw new Error(data.error || `Request failed (${response.status})`);
+      const error = new Error(data.error || `Request failed (${response.status})`);
+      if (data.limit_reached) {
+        error.limitReached = true;
+        error.resetsAt = data.resets_at;
+        if (data.usage) renderUsage(data.usage);
+      }
+      throw error;
     }
 
     const reader = response.body.getReader();
@@ -1172,6 +1266,8 @@
         if (finalData) {
           applyStats(pending, finalData);
           applyModelLabel(pending, finalData);
+          if (finalData.usage) renderUsage(finalData.usage);
+          if (finalData.notice) showToast(finalData.notice);
         }
         if (stopped) pending.classList.add('stopped');
         turns.push({ role: 'assistant', content: reply, sources: pending.sources || [] });
@@ -1189,8 +1285,26 @@
       if (frame) cancelAnimationFrame(frame);
       if (pending) pending.remove();
 
-      appendMessage('error', error.message || 'Something went wrong. Please try again.');
-      showToast('Message could not be sent');
+      if (error.limitReached) {
+        // Nothing was saved: put the message (and its files) back to send later.
+        if (action === 'send') {
+          const lastUser = [...messages.querySelectorAll('.message[data-role="user"]')].pop();
+          if (lastUser) lastUser.remove();
+          turns.pop();
+          if (!messages.querySelector('.message')) welcome.hidden = false;
+          prompt.value = value;
+          if (attachments.length) {
+            pendingFiles.push(...attachments.map(file => ({ ...file, status: 'ready', previewUrl: '' })));
+            renderTray();
+          }
+        }
+        const when = formatResetTime(error.resetsAt);
+        appendMessage('error', `${error.message}${when ? ` You can send more ${when}.` : ''}`);
+        showToast('Message limit reached');
+      } else {
+        appendMessage('error', error.message || 'Something went wrong. Please try again.');
+        showToast('Message could not be sent');
+      }
     } finally {
       activeRequest = null;
       busy = false;
@@ -1641,6 +1755,7 @@
       currentUser = data.user || null;
       updateAccountDisplay();
       await loadSettings();
+      loadUsage();
       closeAccount();
 
       const claimed = Number(data.claimed_conversations || 0);
@@ -1684,6 +1799,7 @@
 
       updateAccountDisplay();
       await loadSettings();
+      loadUsage();
       resetView();
       await refreshHistory();
       closeAccount();
@@ -1722,6 +1838,7 @@
       await loadSettings();
       await refreshHistory();
       await restoreLastConversation();
+      loadUsage();
     } catch (error) {
       console.error('Synapse initialisation failed:', error);
       showToast('Could not connect to Synapse. Please refresh.');

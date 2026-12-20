@@ -132,7 +132,8 @@ declare(strict_types=1);
           </div>
         </div>
       </div>
-      <div class="footer-note">Synapse AI can make mistakes. Check important information.</div>
+      <div class="footer-note usage-note" id="usageNote" hidden></div>
+      <div class="footer-note" id="mistakesNote">Synapse AI can make mistakes. Check important information.</div>
       </footer>
     </section>
 
@@ -202,6 +203,35 @@ declare(strict_types=1);
       </div>
 
       <div class="settings-layout">
+        <section class="settings-section" id="planSection">
+          <div class="settings-section-heading">
+            <span class="settings-section-icon">◇</span>
+            <div>
+              <h2>Plan &amp; usage</h2>
+              <p>What your plan includes and how much is left.</p>
+            </div>
+          </div>
+          <div class="settings-card">
+            <div class="settings-control-row">
+              <div class="settings-control-copy">
+                <b id="planName">Your plan</b>
+                <small id="planSummary">Loading…</small>
+              </div>
+            </div>
+            <div class="usage-meter">
+              <div class="usage-meter-row"><span>Messages</span><span id="messagesLeft">–</span></div>
+              <div class="usage-bar"><i id="messagesBar"></i></div>
+              <small id="messagesReset"></small>
+            </div>
+            <div class="usage-meter" id="smartMeter" hidden>
+              <div class="usage-meter-row"><span>Smart messages today</span><span id="smartLeft">–</span></div>
+              <div class="usage-bar"><i id="smartBar"></i></div>
+              <small id="smartReset"></small>
+            </div>
+          </div>
+          <div class="plan-list" id="planList"></div>
+        </section>
+
         <section class="settings-section">
           <div class="settings-section-heading">
             <span class="settings-section-icon">◐</span>

@@ -2913,3 +2913,119 @@ svg {
   color: var(--steel);
   font-size: var(--text-caption);
 }
+
+/* ---------- Plan & usage ---------- */
+
+.usage-meter {
+  padding: var(--space-md) 0 0;
+}
+
+.usage-meter + .usage-meter {
+  margin-top: var(--space-xs);
+}
+
+.usage-meter-row {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-sm);
+  color: var(--ink);
+  font-size: var(--text-label);
+  font-weight: 500;
+}
+
+.usage-meter-row span:last-child {
+  color: var(--charcoal);
+  font-variant-numeric: tabular-nums;
+}
+
+.usage-bar {
+  height: var(--rounded-sm);
+  margin: var(--space-xxs) 0;
+  overflow: hidden;
+  border-radius: var(--rounded-full);
+  background: var(--soft-cloud);
+}
+
+.usage-bar i {
+  display: block;
+  width: 0;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--primary);
+  transition: width 0.3s ease;
+}
+
+.usage-meter small {
+  color: var(--steel);
+  font-size: var(--text-caption);
+}
+
+.plan-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(calc(var(--space-section) * 2), 1fr));
+  gap: var(--space-sm);
+  margin-top: var(--space-md);
+}
+
+.plan-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xxs);
+  padding: var(--space-md);
+  border: 1px solid var(--hairline);
+  border-radius: var(--rounded-sm);
+  background: var(--canvas);
+}
+
+.plan-card.current {
+  border-color: var(--ink);
+}
+
+.plan-card-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-xxs);
+}
+
+.plan-card b {
+  color: var(--ink);
+  font-size: var(--text-body-md);
+  font-weight: 500;
+}
+
+.plan-price {
+  color: var(--charcoal);
+  font-size: var(--text-label);
+  font-variant-numeric: tabular-nums;
+}
+
+.plan-card ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--graphite);
+  font-size: var(--text-caption);
+  line-height: 1.5;
+}
+
+.plan-tag {
+  align-self: flex-start;
+  margin-top: auto;
+  padding: var(--rounded-xs) var(--space-xxs);
+  border-radius: var(--rounded-full);
+  background: var(--soft-cloud);
+  color: var(--graphite);
+  font-size: var(--text-caption);
+  font-weight: 500;
+}
+
+.plan-card.current .plan-tag {
+  background: var(--primary);
+  color: var(--on-primary);
+}
+
+.usage-note {
+  color: var(--charcoal);
+  font-weight: 500;
+}

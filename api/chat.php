@@ -5,6 +5,7 @@ require __DIR__ . '/bootstrap.php';
 require __DIR__ . '/lib/llm.php';
 require __DIR__ . '/lib/attachments.php';
 require __DIR__ . '/lib/websearch.php';
+require __DIR__ . '/lib/plans.php';
 
 api_require_post();
 
@@ -69,6 +70,39 @@ try {
         require_owned_conversation($conversationId);
         $_SESSION['synapse_current_conversation'] = $conversationId;
     }
+
+    // Plans: check the allowance before anything is saved.
+    $usage = usage_status($pdo);
+    if ($usage['messages']['remaining'] === 0) {
+        api_respond(429, [
+            'error' => usage_limit_message($usage),
+            'limit_reached' => true,
+            'resets_at' => $usage['messages']['resets_at'],
+            'usage' => $usage,
+        ]);
+    }
+
+    // Auto picks a strong general model; Fast a small quick one; Smart the largest available.
+    // Smart has its own daily allowance; without one, the reply uses Auto and says so.
+    $mode = (string)($data['mode'] ?? 'auto');
+    $mode = in_array($mode, LLM_MODES, true) ? $mode : 'auto';
+    $notice = null;
+    if ($mode === 'smart' && $usage['smart']['remaining'] === 0) {
+        $mode = 'auto';
+        $notice = $usage['smart']['limit'] === 0
+            ? 'Smart isn’t included in the ' . ($usage['plan']['name'] ?? 'current') . ' plan, so Auto answered instead.'
+            : 'You’ve used today’s Smart messages, so Auto answered instead.';
+    }
+    $usageType = $mode === 'smart' ? 'smart' : 'message';
+
+    // Hold a place for this reply; released however the request ends.
+    $reservationId = usage_reserve($pdo, $usageType);
+    register_shutdown_function(static function () use ($pdo, $reservationId): void {
+        try {
+            usage_release($pdo, $reservationId);
+        } catch (Throwable) {
+        }
+    });
 
     if ($action === 'send') {
         try {
@@ -339,10 +373,6 @@ MEMORY RECORDS (JSON):
         $messages[] = $turnMessage;
     }
 
-    // Auto picks a strong general model; Fast a small quick one; Smart the largest available.
-    $mode = (string)($data['mode'] ?? 'auto');
-    $mode = in_array($mode, LLM_MODES, true) ? $mode : 'auto';
-
     // Nothing below writes to the session, so release its lock. Otherwise every
     // other request from this browser would wait until the reply finished.
     session_write_close();
@@ -439,6 +469,10 @@ MEMORY RECORDS (JSON):
     $stmt->execute([$conversationId, $answer]);
     $answerId = (int)$pdo->lastInsertId();
 
+    // Count the reply against the plan (a stopped reply with text counts too).
+    usage_record($pdo, $usageType, $conversationId, ($result['provider'] ?? '') . '/' . ($result['model'] ?? ''), $result['stats'] ?? []);
+    usage_release($pdo, $reservationId);
+
     if ($sources !== []) {
         websearch_save_sources($pdo, $answerId, $sources);
     }
@@ -457,6 +491,8 @@ MEMORY RECORDS (JSON):
         'provider' => $result['provider_label'],
         'model' => $result['model_label'],
         'tier' => $mode,
+        'notice' => $notice,
+        'usage' => usage_status($pdo),
         'sources' => array_map(
             static fn (array $source, int $i) => websearch_public_source($source + ['position' => $i + 1]),
             $sources,
