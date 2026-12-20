@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 require __DIR__ . '/bootstrap.php';
 require __DIR__ . '/lib/attachments.php';
+require __DIR__ . '/lib/websearch.php';
 api_require_post();
 
 try {
@@ -74,8 +75,10 @@ try {
         $messages = $stmt->fetchAll();
 
         $files = attachments_for_messages($pdo, array_column($messages, 'id'));
+        $sources = websearch_sources_for_messages($pdo, array_column($messages, 'id'));
         foreach ($messages as &$message) {
             $message['attachments'] = array_map('attachment_public', $files[(int)$message['id']] ?? []);
+            $message['sources'] = $sources[(int)$message['id']] ?? [];
         }
         unset($message);
 

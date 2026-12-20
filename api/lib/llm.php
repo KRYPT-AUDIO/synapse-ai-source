@@ -772,14 +772,7 @@ function llm_call_ollama(
  */
 function llm_conversation_title(string $userMessage, string $reply): ?string
 {
-    $hasCloud = false;
-    foreach (llm_candidates('fast') as $candidate) {
-        if ($candidate['provider']['id'] !== 'ollama') {
-            $hasCloud = true;
-            break;
-        }
-    }
-    if (!$hasCloud) {
+    if (!llm_has_cloud()) {
         return null;
     }
 
@@ -803,4 +796,63 @@ function llm_conversation_title(string $userMessage, string $reply): ?string
     $title = trim($title, " \t\"'“”‘’.*#");
 
     return ($title !== '' && mb_strlen($title) <= 80) ? $title : null;
+}
+
+/** Whether any cloud model is available right now (not just the local one). */
+function llm_has_cloud(): bool
+{
+    static $hasCloud = null;
+
+    if ($hasCloud === null) {
+        $hasCloud = false;
+        foreach (llm_candidates('fast') as $candidate) {
+            if ($candidate['provider']['id'] !== 'ollama') {
+                $hasCloud = true;
+                break;
+            }
+        }
+    }
+
+    return $hasCloud;
+}
+
+/**
+ * A web search query for the latest user message, using earlier turns for
+ * context ("what about tomorrow?" -> "Edinburgh weather forecast tomorrow").
+ * Returns null when the message can be searched as it is, or no fast cloud
+ * model is available.
+ *
+ * @param array $history rows with role and content, oldest first
+ */
+function llm_search_query(array $history): ?string
+{
+    $turns = array_values(array_filter($history, static fn ($t) => in_array($t['role'] ?? '', ['user', 'assistant'], true)));
+    $userTurns = array_filter($turns, static fn ($t) => $t['role'] === 'user');
+
+    if (count($userTurns) < 2 || !llm_has_cloud()) {
+        return null;
+    }
+
+    $transcript = '';
+    foreach (array_slice($turns, -6) as $turn) {
+        $transcript .= ($turn['role'] === 'user' ? 'User: ' : 'Assistant: ')
+            . mb_substr(trim((string)$turn['content']), 0, 600) . "\n\n";
+    }
+
+    $result = llm_generate([
+        [
+            'role' => 'system',
+            'content' => 'Write the best web search query, at most 12 words, for finding what is needed to answer '
+                . 'the user\'s latest message. Use the conversation for names, places and dates it refers to. '
+                . 'Reply with the query only.',
+        ],
+        ['role' => 'user', 'content' => trim($transcript)],
+    ], ['mode' => 'fast', 'max_tokens' => 40, 'temperature' => 0.2]);
+
+    if ($result['error'] !== null || $result['provider'] === 'ollama') {
+        return null;
+    }
+
+    $query = trim(preg_replace('/\s+/', ' ', strip_tags($result['text'])) ?? '', " \t\"'“”");
+    return ($query !== '' && mb_strlen($query) <= 200) ? $query : null;
 }

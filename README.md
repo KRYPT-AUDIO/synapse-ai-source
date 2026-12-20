@@ -187,3 +187,12 @@ Images, PDFs and text or code files can be attached to messages (paperclip, drag
 * Limits: images 10 MB, PDFs 20 MB, text files 2 MB, 6 files per message, 10 unsent uploads per person. Unsent uploads are deleted after a day.
 * Messages with images are answered by models that can read images (Llama 4 on Groq, free vision models on OpenRouter, or the local model). Document text is included in the conversation, up to about 120,000 characters.
 * Shared links list file names but never expose the files.
+
+Web Search
+
+Web search uses a private SearXNG instance on the same server. No search API key is needed, and searches are not shared with a search company.
+
+* SearXNG is installed in /usr/local/searxng (its own searxng user and Python virtual environment), configured in /etc/searxng/settings.yml, and runs as the systemd service searxng, listening only on 127.0.0.1:8888. Manage it with: sudo systemctl status|restart searxng. Update it with: sudo -u searxng git -C /usr/local/searxng/searxng-src pull, then reinstall into the venv and restart.
+* A search runs when the user presses the globe button for a message, or automatically when the message is clearly about something current (news, weather, prices, "latest", "today", recent years).
+* With a cloud model available, a fast model first rewrites follow-up questions into a proper search query, and the top 3 result pages are read (public internet addresses only; private and internal addresses are refused). With only the local model, result snippets are used.
+* Results go to the model as numbered sources it is told to cite as [1], [2]; page text is treated as untrusted. Sources are saved in the message_sources table, shown under the reply (and on share links), and citations become links.

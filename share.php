@@ -10,6 +10,7 @@ declare(strict_types=1);
 $_SERVER['REQUEST_METHOD'] = $_SERVER['REQUEST_METHOD'] ?? 'GET';
 require __DIR__ . '/api/bootstrap.php';
 require __DIR__ . '/api/lib/attachments.php';
+require __DIR__ . '/api/lib/websearch.php';
 
 // bootstrap.php sets JSON headers for the API; this page is HTML.
 header('Content-Type: text/html; charset=utf-8');
@@ -67,6 +68,7 @@ try {
 
 // File names only: shared links never expose the files themselves.
 $files = isset($pdo) && $messages ? attachments_for_messages($pdo, array_column($messages, 'id')) : [];
+$sources = isset($pdo) && $messages ? websearch_sources_for_messages($pdo, array_column($messages, 'id')) : [];
 
 $found = $title !== null;
 if (!$found) {
@@ -123,9 +125,22 @@ $pageTitle = $found ? $title . ' · Synapse AI' : 'Conversation not found · Syn
 <?php foreach ($files[(int)$message['id']] as $file): ?>
             <span class="file-chip"><span class="file-chip-kind"><?= $file['kind'] === 'image' ? 'Image' : 'File' ?></span><?= $h((string)$file['name']) ?></span>
 <?php endforeach; ?>
+            </div>
           </div>
 <?php endif; ?>
           <div class="message-content"><?= nl2br($h((string)$message['content'])) ?></div>
+<?php if (!empty($sources[(int)$message['id']])): ?>
+          <div class="message-sources">
+            <div class="message-sources-heading">Sources</div>
+            <div class="source-list">
+<?php foreach ($sources[(int)$message['id']] as $source): ?>
+            <a class="source-chip" href="<?= $h($source['url']) ?>" target="_blank" rel="noopener noreferrer nofollow">
+              <span class="source-number"><?= (int)$source['n'] ?></span>
+              <span class="source-text"><span class="source-title"><?= $h($source['title']) ?></span><span class="source-domain"><?= $h($source['domain']) ?></span></span>
+            </a>
+<?php endforeach; ?>
+          </div>
+<?php endif; ?>
         </div>
       </article>
 <?php endforeach; ?>

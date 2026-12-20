@@ -4,6 +4,7 @@ declare(strict_types=1);
 require __DIR__ . '/bootstrap.php';
 require __DIR__ . '/lib/llm.php';
 require __DIR__ . '/lib/attachments.php';
+require __DIR__ . '/lib/websearch.php';
 
 api_require_post();
 
@@ -351,6 +352,55 @@ MEMORY RECORDS (JSON):
         stream_event(['type' => 'start', 'conversation_id' => $conversationId]);
     }
 
+    // Web search: when the user asks for it, or the question is clearly about something current.
+    $sources = [];
+    $lastUserText = '';
+    foreach ($history as $turn) {
+        if ($turn['role'] === 'user') {
+            $lastUserText = trim((string)$turn['content']);
+        }
+    }
+
+    if ($lastUserText !== '' && (!empty($data['web_search']) || websearch_wanted($lastUserText))) {
+        $status = static function (string $text) use ($stream): void {
+            if ($stream) {
+                stream_event(['type' => 'status', 'text' => $text]);
+            }
+        };
+
+        $status('Searching the web…');
+        $query = llm_search_query($history) ?? $lastUserText;
+        $sources = websearch_query($query);
+
+        if ($sources !== []) {
+            // The local model has little room, so it gets the result snippets only.
+            if (llm_has_cloud()) {
+                $status('Reading ' . min(WEBSEARCH_PAGES_TO_READ, count($sources)) . ' pages…');
+                $sources = websearch_read_pages($sources);
+            }
+
+            // Put the results just before the latest user message.
+            array_splice($messages, count($messages) - 1, 0, [[
+                'role' => 'system',
+                'content' => websearch_context($query, $sources),
+            ]]);
+
+            if ($stream) {
+                stream_event([
+                    'type' => 'sources',
+                    'sources' => array_map(
+                        static fn (array $source, int $i) => websearch_public_source($source + ['position' => $i + 1]),
+                        $sources,
+                        array_keys($sources)
+                    ),
+                ]);
+            }
+            $status('Writing an answer…');
+        } else {
+            $status('No web results. Answering without them…');
+        }
+    }
+
     $generationStartedAt = microtime(true);
     $result = llm_generate(
         $messages,
@@ -387,6 +437,11 @@ MEMORY RECORDS (JSON):
          VALUES (?, "assistant", ?)'
     );
     $stmt->execute([$conversationId, $answer]);
+    $answerId = (int)$pdo->lastInsertId();
+
+    if ($sources !== []) {
+        websearch_save_sources($pdo, $answerId, $sources);
+    }
 
     $stmt = $pdo->prepare(
         'UPDATE conversations SET updated_at = CURRENT_TIMESTAMP WHERE id = ?'
@@ -402,6 +457,11 @@ MEMORY RECORDS (JSON):
         'provider' => $result['provider_label'],
         'model' => $result['model_label'],
         'tier' => $mode,
+        'sources' => array_map(
+            static fn (array $source, int $i) => websearch_public_source($source + ['position' => $i + 1]),
+            $sources,
+            array_keys($sources)
+        ),
         'ollama_stats' => $result['stats'],
     ];
 
