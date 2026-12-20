@@ -1,42 +1,179 @@
-# Synapse AI
+Synapse AI — Technical Documentation
 
-An AI chat website. Replies come from cloud models (OpenRouter, Groq, Cerebras, Hugging Face) when they are configured, and from a small local Ollama model on this server when none is available.
+Overview
 
-## Requirements
-- PHP 8.1+ with cURL and mbstring enabled
-- HTTPS
-- MySQL database, configured in `/etc/synapse-ai/database.ini`
-- Ollama running on `127.0.0.1:11434` with `qwen3.5:0.8b` (the local fallback)
+Synapse AI is an AI-powered conversational platform developed by Synapse Labs UK Ltd.
 
-## Models and providers
-`api/lib/llm.php` picks the model. It reads `/etc/synapse-ai/provider-config/providers.ini` (outside the web root) through `api/providers/config.php`.
+The application provides an interactive chat interface with persistent conversation management, user authentication, message history and server-side AI processing.
 
-- Providers are tried in the order set by `priority` in `[routing]`. A provider that rate-limits, rejects its key, times out or errors before any text arrives is skipped for that reply and rested for 90 seconds (10 minutes for a rejected key). The local model is the last resort.
-- Each section such as `[provider_groq]` needs `enabled = true` and the key as `api_key = ...`. Leave `key_env` for the *name* of an environment variable only. Never put a key there.
-- `free_only = true` keeps OpenRouter on `:free` models.
-- The chat composer has a picker with three modes. **Auto** uses a strong general model (Llama 3.3 70B class). **Fast** uses a small quick model. **Smart** uses the largest available (GPT-OSS 120B, Qwen 3 235B, DeepSeek V3). Default model lists are in `llm_default_models()`. Override them per provider with `fast_models`, `auto_models` or `smart_models`, as comma-separated IDs. A model the provider no longer lists is skipped automatically.
-- After the first reply, a fast cloud model writes a short conversation title. This is skipped when only the local model is available.
-- Each reply shows the model that answered. Its performance panel names the provider.
+The existing application architecture supports multiple AI providers through a centralised provider configuration, allowing backend model integrations to be managed independently of the frontend.
 
-Example section:
+The platform retains its existing authentication system, MySQL database, conversation ownership, message history and streaming chat functionality.
 
-```ini
-[provider_groq]
-enabled = true
-api_key = gsk_your_key_here
-; optional
-smart_models = openai/gpt-oss-120b, llama-3.3-70b-versatile
-```
+System Requirements
 
-## API behaviour
-- The latest 24 messages are sent to cloud models (8 to the local model). All messages stay stored in MySQL.
-- API keys are sent only from the server, as `Authorization: Bearer ...`.
-- The request may include `mode`: `auto` (default), `fast` or `smart`. The `done` event names the `model` and `provider` that answered. A `title` event may follow it with a new conversation title.
-- The browser-facing response remains `{ ok, reply, conversation_id }`, so the existing chat UI does not need to change.
-- Replies stream by default. The frontend sends `stream: true` and `api/chat.php` answers with newline-delimited JSON (`application/x-ndjson`): one `start` event, a `delta` event for each piece of text, then `done` (the full reply and timing stats) or `error`. Requests without `stream` still get the single JSON response.
-- `action` can be `send` (default), `regenerate` (answer the latest user message again, replacing the reply) or `edit` (replace the latest user message, then answer it).
-- If the browser stops a reply, generation stops and whatever text had arrived is saved.
-- Streaming turns off PHP output buffering and Apache gzip for that response and sends `X-Accel-Buffering: no` for nginx.
+* PHP 8.5+ (PHP 8.1+ compatibility where supported by the codebase).
+* MySQL or MariaDB.
+* PHP cURL extension.
+* PHP mbstring extension.
+* Apache or nginx web server.
+* HTTPS enabled.
+* Existing Synapse AI database configuration.
+* Valid credentials for any enabled AI providers.
 
-## Deployment safety
-Deploy to `test.trysynapse.co.uk` only after backing up the current test directory and database. Configure the API key in the server environment, run `php -l` on the changed PHP files, then test a new conversation, follow-up turn, existing conversation, reset, missing key, invalid key and rate-limit response. Do not deploy to `chat.trysynapse.co.uk` until test approval.
+Server Configuration
+
+Synapse AI uses protected server-side configuration for database connectivity, AI provider credentials and application settings.
+
+Provider configuration should remain outside the publicly accessible web directory.
+
+The existing provider configuration is maintained separately from the application source code.
+
+Configuration requirements:
+
+* API credentials must remain server-side.
+* Provider credentials must never be exposed to browser-side JavaScript or HTML.
+* Sensitive configuration files must be excluded from Git.
+* Production and testing environments should maintain separate configurations.
+* Changes to provider settings should not require unnecessary frontend modifications.
+
+AI Provider Architecture
+
+Synapse AI uses a centralised provider architecture to manage communication with supported AI services.
+
+The architecture is designed to support:
+
+* Multiple AI providers.
+* Provider-specific API configuration.
+* Model selection.
+* Secure API authentication.
+* Configurable request timeouts.
+* Context-aware conversations.
+* Consistent response handling.
+* Provider-specific error handling.
+
+Provider integrations should remain modular, allowing individual providers to be enabled, disabled, configured or replaced without rebuilding the entire application.
+
+Conversation Management
+
+Synapse AI maintains persistent conversation records using its existing MySQL database.
+
+Core functionality includes:
+
+* Creating new conversations.
+* Retrieving existing conversations.
+* Maintaining conversation ownership.
+* Persisting user and assistant messages.
+* Loading previous conversation history.
+* Continuing existing conversations.
+* Resetting conversations.
+* Regenerating assistant responses.
+* Editing previously submitted user messages.
+
+Conversation data must remain associated with the authenticated user to prevent unauthorised access.
+
+Message Processing
+
+Messages are processed server-side before being forwarded to the configured AI provider.
+
+The application maintains role-based conversation context, allowing the AI to reference previous messages when generating responses.
+
+The frontend and backend communicate using the application’s existing response format.
+
+Where streaming is enabled, responses are delivered incrementally rather than waiting for the entire generation to finish.
+
+Streaming Protocol
+
+The streaming implementation uses newline-delimited JSON (NDJSON).
+
+Supported events include:
+
+* start — initialises the response.
+* delta — delivers incremental response content.
+* done — signals completion and returns final response information.
+* error — communicates generation or processing failures.
+
+Non-streaming requests continue to support standard JSON responses.
+
+Message Actions
+
+The chat system supports the following actions:
+
+* send — submits a new message.
+* regenerate — generates a replacement response to the latest user message.
+* edit — replaces the latest user message and generates a new response.
+
+If a generation is interrupted by the browser, the application should preserve any response content already received, where supported by the existing implementation.
+
+Security Requirements
+
+Security must be maintained across all application components.
+
+* Enforce authenticated access to conversation endpoints.
+* Verify conversation ownership before retrieving or modifying messages.
+* Protect API credentials and database credentials.
+* Validate and sanitise incoming requests.
+* Use secure database queries.
+* Avoid exposing internal errors, credentials or sensitive configuration.
+* Maintain HTTPS across all environments.
+* Keep sensitive files outside the public webroot.
+* Ensure configuration files and generated data are excluded from source control.
+
+Deployment and Testing
+
+All application changes must be tested in the staging environment before production deployment.
+
+Staging environment: test.trysynapse.co.uk
+
+Production environment: chat.trysynapse.co.uk
+
+Deployment Procedure
+
+1. Back up the existing staging application directory.
+2. Back up the staging database.
+3. Apply the required application changes.
+4. Verify PHP syntax using php -l.
+5. Check file ownership and permissions.
+6. Verify provider configuration.
+7. Test authentication and conversation access.
+8. Test new conversations and existing conversation history.
+9. Test message submission and streaming.
+10. Test regeneration and message editing.
+11. Test interrupted generations.
+12. Test provider errors, missing credentials and rate limits.
+13. Review application and server logs.
+
+Production Deployment
+
+Production deployment must only proceed after staging verification and approval.
+
+Do not deploy unverified changes directly to chat.trysynapse.co.uk.
+
+Maintain a recoverable backup before every production release.
+
+Development Principles
+
+All future Synapse AI development should follow these principles:
+
+* Preserve existing application functionality unless a change is explicitly required.
+* Keep backend integrations modular and maintainable.
+* Avoid unnecessary external dependencies.
+* Keep frontend and backend responsibilities clearly separated.
+* Maintain compatibility with the existing database structure.
+* Prioritise security, reliability and performance.
+* Avoid duplicating existing functionality.
+* Keep documentation aligned with the actual deployed codebase.
+
+Project ownership: Synapse Labs UK Ltd
+Application: Synapse AI
+Staging: test.trysynapse.co.uk
+Production: chat.trysynapse.co.uk
+Model Routing and Provider Setup
+
+Replies are chosen by api/lib/llm.php, which reads /etc/synapse-ai/provider-config/providers.ini through api/providers/config.php.
+
+* Providers are tried in the order given by priority in the [routing] section. A provider that rate-limits, rejects its key, times out or fails before any text arrives is skipped, and the next one answers. The local Ollama model is the last resort.
+* Each provider section, for example [provider_groq], needs enabled = true and its key as api_key = .... The key_env setting holds only the name of an environment variable, never a key.
+* free_only = true keeps OpenRouter on its :free models.
+* The composer offers Auto, Fast and Smart. Default models for each are in llm_default_models(). They can be overridden per provider with fast_models, auto_models or smart_models (comma-separated model IDs).
+* After the first reply, a fast cloud model writes a short conversation title.
