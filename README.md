@@ -196,3 +196,12 @@ Web search uses a private SearXNG instance on the same server. No search API key
 * A search runs when the user presses the globe button for a message, or automatically when the message is clearly about something current (news, weather, prices, "latest", "today", recent years).
 * With a cloud model available, a fast model first rewrites follow-up questions into a proper search query, and the top 3 result pages are read (public internet addresses only; private and internal addresses are refused). With only the local model, result snippets are used.
 * Results go to the model as numbered sources it is told to cite as [1], [2]; page text is treated as untrusted. Sources are saved in the message_sources table, shown under the reply (and on share links), and citations become links.
+
+Admin Page
+
+admin.php (with api/admin.php) is for the accounts listed in /etc/synapse-ai/provider-config/providers.ini under [admin], e.g. user_ids = "4". Everyone else sees a "for administrators" message, and the API refuses them.
+
+* Overview: users, messages today and this week, active users and guests, shared links, files, a 14-day chart and the models used.
+* Users: search, activity, and a plan picker that gives a user a plan by hand (stored as a "manual" row in user_subscriptions; choosing Free ends it).
+* Providers: whether Ollama and SearXNG are running, each AI provider's key/enabled/resting status and use, and a Test button that checks a key live.
+* Plans: edit each plan's description, messages per window, window length and Smart messages per day. Changes apply immediately.
