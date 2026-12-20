@@ -257,6 +257,12 @@ function synapse_ai_load_provider_config(
             $generalRaw[$target] = $value;
         }
     }
+    // [admin] user_ids = "4, 7" lists the accounts that can open the admin page.
+    $adminIds = trim((string)($sections['admin']['user_ids'] ?? ''));
+    if ($adminIds !== '' && !array_key_exists('admin_user_ids', $generalRaw)) {
+        $generalRaw['admin_user_ids'] = $adminIds;
+    }
+
     $routingPriority = trim((string)($sections['routing']['priority'] ?? ''));
     if ($routingPriority !== '' && synapse_ai_flat_lookup($flat, ['PROVIDER_PRIORITY', 'AI_PROVIDER_PRIORITY']) === null) {
         $flat['PROVIDER_PRIORITY'] = $routingPriority;
