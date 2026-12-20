@@ -333,6 +333,8 @@
     copy: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h8"/></svg>',
     check: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 5 5L20 7"/></svg>',
     regenerate: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg>',
+    speak: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9H4Z"/><path d="M16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12"/></svg>',
+    stopSpeaking: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="1.5"/></svg>',
     edit: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16v4Z"/><path d="m13.5 6.5 4 4"/></svg>'
   };
 
@@ -383,6 +385,13 @@
         }));
       }
 
+      if (role === 'assistant' && 'speechSynthesis' in window) {
+        const speaking = speakingElement === element;
+        const button = actionButton(speaking ? 'stopSpeaking' : 'speak', speaking ? 'Stop reading' : 'Read aloud', () => toggleSpeech(element));
+        button.classList.toggle('speaking', speaking);
+        bar.append(button);
+      }
+
       if (element === lastReply) {
         bar.append(actionButton('regenerate', role === 'error' ? 'Try again' : 'Regenerate', () => {
           generate({ action: 'regenerate' });
@@ -393,6 +402,116 @@
         bar.append(actionButton('edit', 'Edit message', () => startEditing(element)));
       }
     });
+  }
+
+  /* ---------- Voice ---------- */
+
+  // Read aloud with the device's own voices. Code blocks are announced, not read out.
+  let speakingElement = null;
+
+  function speechText(markdown) {
+    const holder = document.createElement('div');
+    holder.innerHTML = renderMarkdown(markdown);
+    holder.querySelectorAll('.code-block').forEach(block => block.replaceWith(' Code block. '));
+    holder.querySelectorAll('li').forEach(item => item.append('. '));
+    return holder.textContent.replace(/\s+/g, ' ').trim();
+  }
+
+  function stopSpeech() {
+    if (!('speechSynthesis' in window)) return;
+    window.speechSynthesis.cancel();
+    speakingElement = null;
+    refreshMessageActions();
+  }
+
+  function toggleSpeech(element) {
+    if (speakingElement === element) {
+      stopSpeech();
+      return;
+    }
+
+    window.speechSynthesis.cancel();
+    const utterance = new SpeechSynthesisUtterance(speechText(element.rawText || ''));
+    utterance.lang = document.documentElement.lang || navigator.language || 'en-GB';
+    utterance.onend = utterance.onerror = () => {
+      if (speakingElement === element) {
+        speakingElement = null;
+        refreshMessageActions();
+      }
+    };
+
+    speakingElement = element;
+    window.speechSynthesis.speak(utterance);
+    refreshMessageActions();
+  }
+
+  // Speak a message: the browser turns speech into text in the composer.
+  const SpeechRecognitionApi = window.SpeechRecognition || window.webkitSpeechRecognition;
+  const voiceButton = $('#voiceButton');
+  let recognition = null;
+
+  function setListening(listening) {
+    voiceButton.classList.toggle('listening', listening);
+    voiceButton.setAttribute('aria-pressed', String(listening));
+    voiceButton.title = listening ? 'Stop listening' : 'Speak your message';
+    voiceButton.setAttribute('aria-label', voiceButton.title);
+  }
+
+  function toggleListening() {
+    if (recognition) {
+      recognition.stop();
+      return;
+    }
+
+    recognition = new SpeechRecognitionApi();
+    recognition.lang = navigator.language || 'en-GB';
+    recognition.interimResults = true;
+    recognition.continuous = true;
+
+    // Whatever was already typed stays; speech is added after it.
+    const before = prompt.value.trim();
+    let finalText = '';
+
+    recognition.onresult = event => {
+      let interim = '';
+      for (let i = event.resultIndex; i < event.results.length; i++) {
+        const result = event.results[i];
+        if (result.isFinal) finalText += result[0].transcript;
+        else interim += result[0].transcript;
+      }
+      prompt.value = [before, (finalText + interim).trim()].filter(Boolean).join(' ').slice(0, 12000);
+      updateControls();
+    };
+
+    recognition.onerror = event => {
+      const messages = {
+        'not-allowed': 'Microphone access is blocked. Allow it in your browser’s site settings.',
+        'service-not-allowed': 'Microphone access is blocked. Allow it in your browser’s site settings.',
+        'no-speech': 'No speech heard. Try again.',
+        'audio-capture': 'No microphone was found.',
+        network: 'Speech recognition needs an internet connection.'
+      };
+      if (event.error !== 'aborted') showToast(messages[event.error] || 'Speech recognition stopped.');
+    };
+
+    recognition.onend = () => {
+      recognition = null;
+      setListening(false);
+      prompt.focus();
+    };
+
+    try {
+      recognition.start();
+      setListening(true);
+    } catch {
+      recognition = null;
+      showToast('Speech recognition could not start.');
+    }
+  }
+
+  if (SpeechRecognitionApi && voiceButton) {
+    voiceButton.hidden = false;
+    voiceButton.addEventListener('click', toggleListening);
   }
 
   function startEditing(element) {
@@ -478,6 +597,7 @@
   }
 
   function renderMessages(items) {
+    stopSpeech();
     messages.innerHTML = '';
     turns = [];
 
@@ -999,6 +1119,7 @@
 
   function send(text) {
     if (busy) return;
+    if (recognition) recognition.stop();
 
     const value = (text ?? prompt.value).trim();
     if (!value) return;

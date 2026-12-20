@@ -1247,6 +1247,52 @@ svg {
   opacity: 0.8;
 }
 
+/* Microphone: speak a message instead of typing it */
+.voice-button {
+  width: var(--control-sm);
+  height: var(--control-sm);
+  flex: none;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: var(--rounded-full);
+  background: transparent;
+  color: var(--graphite);
+  cursor: pointer;
+  transition: background-color 0.15s, color 0.15s;
+}
+
+.voice-button svg {
+  width: var(--icon-sm);
+  height: var(--icon-sm);
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+
+.voice-button:hover {
+  background: var(--soft-cloud);
+  color: var(--ink);
+}
+
+.voice-button:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.voice-button.listening {
+  background: var(--primary);
+  color: var(--on-primary);
+  animation: pulse 1.6s infinite ease-in-out;
+}
+
+.message-action.speaking {
+  background: var(--soft-cloud);
+  color: var(--ink);
+}
+
 /* While a reply streams, the send button turns into a stop button:
    the arrow is hidden and a filled square is drawn in its place. */
 .send-button.stop svg {
