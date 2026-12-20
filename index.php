@@ -56,6 +56,9 @@ declare(strict_types=1);
       <div class="top-actions">
         <span class="connection"><i></i> Connected interface</span>
         <button class="account-label" id="accountLabel">Guest account</button>
+        <button class="icon-button" id="shareButton" title="Share or export" aria-label="Share or export this conversation">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V3m0 0-4 4m4-4 4 4"/><path d="M5 12v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7"/></svg>
+        </button>
         <button class="icon-button" id="clearChat" title="Clear conversation" aria-label="New conversation">
           <svg viewBox="0 0 24 24"><path d="M3 6h18M8 6V4h8v2m3 0-1 14H6L5 6m4 4v6m6-6v6"/></svg>
         </button>
@@ -162,8 +165,13 @@ declare(strict_types=1);
         <button class="page-primary-button" id="libraryNewChat">＋ New conversation</button>
       </div>
       <div class="library-section">
+        <label class="library-search">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+          <span class="visually-hidden">Search conversations</span>
+          <input type="search" id="librarySearch" placeholder="Search your conversations" autocomplete="off" maxlength="100">
+        </label>
         <div class="library-section-heading">
-          <h2>Recent conversations</h2>
+          <h2 id="libraryHeading">Recent conversations</h2>
           <span id="libraryCount">0 conversations</span>
         </div>
         <div id="libraryItems">
@@ -377,8 +385,38 @@ declare(strict_types=1);
   </section>
 </div>
 
+<div class="modal-backdrop" id="shareModal" hidden>
+  <section class="account-modal share-modal" role="dialog" aria-modal="true" aria-labelledby="shareTitle">
+    <button class="modal-close" id="closeShare" aria-label="Close">×</button>
+    <div class="eyebrow">SHARE &amp; EXPORT</div>
+    <h2 id="shareTitle">Share this conversation</h2>
+
+    <div class="share-block">
+      <h3>Public link</h3>
+      <p class="modal-description" id="shareStatus">Anyone with the link can read this conversation as it is now. Messages you send later stay private unless you update the link.</p>
+      <div class="share-link" id="shareLinkRow" hidden>
+        <input type="text" id="shareUrl" readonly aria-label="Share link">
+        <button type="button" class="pill-button" id="copyShareUrl">Copy</button>
+      </div>
+      <div class="share-actions">
+        <button type="button" class="pill-button primary" id="createShare">Create link</button>
+        <button type="button" class="pill-button" id="stopShare" hidden>Stop sharing</button>
+      </div>
+    </div>
+
+    <div class="share-block">
+      <h3>Export</h3>
+      <div class="share-actions">
+        <button type="button" class="pill-button" id="exportMarkdown">Download Markdown</button>
+        <button type="button" class="pill-button" id="exportPdf">Save as PDF</button>
+      </div>
+    </div>
+  </section>
+</div>
+
 <div class="toast" id="toast" role="status"></div>
 
+<script src="assets/js/markdown.js?v=<?= (int) filemtime(__DIR__ . '/assets/js/markdown.js') ?>" defer></script>
 <script src="assets/js/app.js?v=<?= (int) filemtime(__DIR__ . '/assets/js/app.js') ?>" defer></script>
 
 <script>
