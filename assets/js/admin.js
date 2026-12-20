@@ -120,7 +120,9 @@
   async function loadProviders() {
     const data = await api({ action: 'providers' });
     $('#servicesList').innerHTML = data.services.map(s =>
-      stat(s.label, s.ok ? 'Running' : 'Down', s.ok ? `${s.ms} ms` : s.detail)).join('');
+      s.label === 'Email'
+        ? stat(s.label, s.ok ? 'Sending' : 'Log only', s.detail)
+        : stat(s.label, s.ok ? 'Running' : 'Down', s.ok ? `${s.ms} ms` : s.detail)).join('');
 
     $('#providersTable').innerHTML = `<thead><tr><th>Provider</th><th>Status</th><th>Replies (7 days)</th><th>Last used</th><th></th></tr></thead><tbody>` +
       data.providers.map(p => {

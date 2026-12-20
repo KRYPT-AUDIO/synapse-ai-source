@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 require __DIR__ . '/bootstrap.php';
+require __DIR__ . '/lib/accounts.php';
 api_require_post();
 
 try {
@@ -20,6 +21,9 @@ try {
             );
             $stmt->execute([$userId]);
             $user = $stmt->fetch() ?: null;
+            if ($user) {
+                $user['email_verified'] = account_is_verified($pdo, (int)$user['id'], (string)$user['email']);
+            }
         }
 
         api_respond(200, [
@@ -27,7 +31,63 @@ try {
             'authenticated' => $user !== null,
             'user' => $user,
             'device_token' => device_token(),
+            'mail_ready' => mail_ready(),
         ]);
+    }
+
+    // Send the verification email again (signed-in users).
+    if ($action === 'resend_verification') {
+        $userId = current_user_id();
+        if ($userId === null) {
+            api_respond(401, ['error' => 'Sign in first.']);
+        }
+
+        $stmt = $pdo->prepare('SELECT email, display_name FROM users WHERE id = ?');
+        $stmt->execute([$userId]);
+        $user = $stmt->fetch();
+
+        if (account_is_verified($pdo, $userId, (string)$user['email'])) {
+            api_respond(200, ['ok' => true, 'message' => 'Your email is already confirmed.']);
+        }
+        if (!account_send_verification($pdo, $userId, (string)$user['email'], $user['display_name'])) {
+            api_respond(429, ['error' => 'Please wait a little before asking for another email.']);
+        }
+
+        api_respond(200, ['ok' => true, 'message' => 'Check your inbox for a confirmation link.']);
+    }
+
+    // Email a password reset link. The answer is the same whether or not the
+    // account exists, so this can't be used to find out who has an account.
+    if ($action === 'forgot_password') {
+        $email = mb_strtolower(trim((string)($data['email'] ?? '')));
+        if (!filter_var($email, FILTER_VALIDATE_EMAIL) || mb_strlen($email) > 255) {
+            api_respond(422, ['error' => 'Enter a valid email address.']);
+        }
+
+        $stmt = $pdo->prepare('SELECT id, email, display_name FROM users WHERE email = ? LIMIT 1');
+        $stmt->execute([$email]);
+        $user = $stmt->fetch();
+
+        // Answer first, then send: the reply takes the same time either way.
+        $reply = json_encode([
+            'ok' => true,
+            'message' => 'If there’s an account for that email, we’ve sent a link to reset the password. It expires in an hour.',
+        ], JSON_UNESCAPED_UNICODE);
+        ignore_user_abort(true);
+        session_write_close();
+        while (ob_get_level() > 0) {
+            ob_end_clean();
+        }
+        http_response_code(200);
+        header('Content-Length: ' . strlen($reply));
+        header('Connection: close');
+        echo $reply;
+        flush();
+
+        if ($user) {
+            account_send_reset($pdo, (int)$user['id'], (string)$user['email'], $user['display_name']);
+        }
+        exit;
     }
 
     if ($action === 'logout') {
@@ -89,6 +149,13 @@ try {
         }
 
         $userId = (int)$pdo->lastInsertId();
+
+        // Ask the new user to confirm their email (they can use Synapse meanwhile).
+        try {
+            account_send_verification($pdo, $userId, $email, $name);
+        } catch (Throwable $mailError) {
+            error_log('Synapse verification email failed: ' . $mailError->getMessage());
+        }
     } else {
         $stmt = $pdo->prepare(
             'SELECT id, password_hash FROM users WHERE email = ? LIMIT 1'
@@ -148,10 +215,12 @@ try {
     );
     $stmt->execute([$userId]);
     $user = $stmt->fetch();
+    $user['email_verified'] = account_is_verified($pdo, (int)$user['id'], (string)$user['email']);
 
     api_respond(200, [
         'ok' => true,
         'authenticated' => true,
+        'mail_ready' => mail_ready(),
         'user' => $user,
         'claimed_conversations' => $claimedConversations,
         'claimed_memories' => $claimedMemories,

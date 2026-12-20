@@ -205,3 +205,10 @@ admin.php (with api/admin.php) is for the accounts listed in /etc/synapse-ai/pro
 * Users: search, activity, and a plan picker that gives a user a plan by hand (stored as a "manual" row in user_subscriptions; choosing Free ends it).
 * Providers: whether Ollama and SearXNG are running, each AI provider's key/enabled/resting status and use, and a Test button that checks a key live.
 * Plans: edit each plan's description, messages per window, window length and Smart messages per day. Changes apply immediately.
+
+Email Verification and Password Reset
+
+* New accounts get an email with a link to confirm their address (valid 24 hours). Signed-in users can resend it from their account panel. The confirmation status is only shown once real sending is set up.
+* "Forgot your password?" on the sign-in screen emails a reset link (valid 1 hour). The reply is the same whether or not the account exists. Opening the link shows a form; the link is used up only when the new password is saved.
+* Links carry a random 256-bit token; only its SHA-256 hash is stored (auth_tokens). Each works once. At most 3 emails per account and 10 per IP address per hour. Links always use app_url from mail.ini, never the request's host.
+* Email settings: /etc/synapse-ai/mail.ini (root:www-data, 0640). mode = log writes emails to /var/lib/synapse-ai/mail.log instead of sending (the current setting). For real sending set mode = smtp and fill in host, port, encryption, username and password from an email provider (e.g. Brevo, Resend, or Gmail with an app password), and from_email. The admin page's Providers tab shows whether email is sending.

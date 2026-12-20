@@ -15,6 +15,7 @@ declare(strict_types=1);
 require __DIR__ . '/bootstrap.php';
 require __DIR__ . '/lib/llm.php';
 require __DIR__ . '/lib/plans.php';
+require __DIR__ . '/lib/mailer.php';
 
 api_require_post();
 
@@ -237,6 +238,14 @@ function admin_providers(PDO $pdo, array $config): array
         'services' => [
             admin_ping('Local model (Ollama)', 'http://127.0.0.1:11434/api/tags'),
             admin_ping('Web search (SearXNG)', 'http://127.0.0.1:8888/healthz'),
+            [
+                'label' => 'Email',
+                'ok' => mail_ready(),
+                'detail' => mail_ready()
+                    ? 'Sending through ' . mail_config()['host']
+                    : 'Not set up: emails are written to the log (see /etc/synapse-ai/mail.ini)',
+                'ms' => 0,
+            ],
         ],
         'settings' => [
             'free_only' => (bool)$config['general']['free_only'],

@@ -790,11 +790,27 @@
     }
 
     currentUser = identity.user || null;
+    mailReady = Boolean(identity.mail_ready);
     updateAccountDisplay();
   }
 
+  // Whether the server really sends emails (otherwise verification isn't offered).
+  let mailReady = false;
+
   function updateAccountDisplay() {
     const button = $('#accountButton');
+
+    // Email confirmation status, shown once emails can actually be sent.
+    const status = $('#verifyStatus');
+    const resend = $('#resendVerify');
+    const unverified = Boolean(currentUser && !currentUser.email_verified);
+    status.hidden = !currentUser || !mailReady;
+    resend.hidden = !(unverified && mailReady);
+    if (currentUser) {
+      status.innerHTML = currentUser.email_verified
+        ? '<b>Email confirmed.</b>'
+        : '<b>Email not confirmed yet.</b> Check your inbox for the link, or send it again.';
+    }
     const label = $('#accountLabel');
 
     if (currentUser) {
@@ -1712,6 +1728,14 @@
   function setAuthMode(mode) {
     authMode = mode;
     const registering = mode === 'register';
+    const forgot = mode === 'forgot';
+
+    // "Forgot your password?" only needs the email address.
+    $('#authPassword').hidden = forgot;
+    $('label[for="authPassword"]').hidden = forgot;
+    $('#authPassword').required = !forgot;
+    $('#forgotLink').hidden = mode !== 'login';
+    $('#authError').classList.remove('info');
 
     document.querySelectorAll('.auth-tab').forEach(tab => {
       tab.classList.toggle('active', tab.dataset.authMode === mode);
@@ -1722,12 +1746,18 @@
     $('#authName').required = registering;
     $('#authPassword').autocomplete = registering ? 'new-password' : 'current-password';
     $('#authPassword').placeholder = registering ? 'At least 10 characters' : 'Your password';
-    $('#authSubmit').textContent = registering ? 'Create account' : 'Sign in';
-    if ($('#authTitle')) $('#authTitle').textContent = registering ? 'Create your account' : 'Welcome back';
+    $('#authSubmit').textContent = submitLabel();
+    if ($('#authTitle')) $('#authTitle').textContent = registering ? 'Create your account' : forgot ? 'Reset your password' : 'Welcome back';
     $('#accountDescription').textContent = registering
       ? 'Your guest conversations will be added to your new account.'
-      : 'Sign in to access your saved conversations.';
+      : forgot
+        ? 'Enter your account’s email and we’ll send you a link to choose a new password.'
+        : 'Sign in to access your saved conversations.';
     $('#authError').textContent = '';
+  }
+
+  function submitLabel() {
+    return authMode === 'register' ? 'Create account' : authMode === 'forgot' ? 'Send reset link' : 'Sign in';
   }
 
   async function submitAuth(event) {
@@ -1738,6 +1768,21 @@
     errorBox.textContent = '';
     submit.disabled = true;
     submit.textContent = 'Please wait...';
+
+    if (authMode === 'forgot') {
+      try {
+        const data = await api('api/auth.php', { action: 'forgot_password', email: $('#authEmail').value.trim() });
+        errorBox.classList.add('info');
+        errorBox.textContent = data.message;
+      } catch (error) {
+        errorBox.classList.remove('info');
+        errorBox.textContent = error.message || 'Could not send the link.';
+      } finally {
+        submit.disabled = false;
+        submit.textContent = submitLabel();
+      }
+      return;
+    }
 
     const payload = {
       action: authMode,
@@ -1753,16 +1798,18 @@
       const data = await api('api/auth.php', payload);
 
       currentUser = data.user || null;
+      mailReady = Boolean(data.mail_ready);
       updateAccountDisplay();
       await loadSettings();
       loadUsage();
       closeAccount();
 
       const claimed = Number(data.claimed_conversations || 0);
+      const moved = claimed ? ` ${claimed} guest conversation${claimed === 1 ? '' : 's'} moved to your account.` : '';
       showToast(
         authMode === 'register'
-          ? `Account created. ${claimed} guest conversation(s) transferred.`
-          : `Signed in. ${claimed} guest conversation(s) transferred.`
+          ? `Account created.${moved}${mailReady ? ' Check your inbox to confirm your email.' : ''}`
+          : `Signed in.${moved}`
       );
 
       await refreshHistory();
@@ -1781,7 +1828,7 @@
       errorBox.textContent = error.message || 'Authentication failed.';
     } finally {
       submit.disabled = false;
-      submit.textContent = authMode === 'register' ? 'Create account' : 'Sign in';
+      submit.textContent = submitLabel();
     }
   }
 
@@ -1927,6 +1974,22 @@
   $('#accountButton')?.addEventListener('click', openAccount);
   $('#accountLabel').addEventListener('click', openAccount);
   $('#closeAccount').addEventListener('click', closeAccount);
+  $('#forgotLink').addEventListener('click', () => {
+    setAuthMode('forgot');
+    $('#authEmail').focus();
+  });
+  $('#resendVerify').addEventListener('click', async () => {
+    const button = $('#resendVerify');
+    button.disabled = true;
+    try {
+      const data = await api('api/auth.php', { action: 'resend_verification' });
+      showToast(data.message || 'Confirmation email sent.');
+    } catch (error) {
+      showToast(error.message || 'Could not send the email.');
+    } finally {
+      button.disabled = false;
+    }
+  });
   $('#shareButton').addEventListener('click', openShare);
   $('#closeShare').addEventListener('click', closeShare);
   $('#createShare').addEventListener('click', () => updateShare('share'));
