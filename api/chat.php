@@ -86,7 +86,7 @@ try {
 
         // Use the first user message (or its first file's name) as the conversation title.
         $titleSource = $message !== '' ? $message : (string)($attachments[0]['name'] ?? 'New conversation');
-        $title = mb_substr(preg_replace('/\s+/', ' ', $titleSource), 0, 65);
+        $title = conversation_auto_title($titleSource);
         $stmt = $pdo->prepare(
             'UPDATE conversations
              SET title = IF(title = "New conversation", ?, title),
@@ -422,7 +422,7 @@ MEMORY RECORDS (JSON):
         $row = $stmt->fetch();
 
         $automaticTitle = $row
-            ? mb_substr(preg_replace('/\s+/', ' ', (string)$row['first_message']), 0, 65)
+            ? conversation_auto_title((string)$row['first_message'])
             : null;
 
         if ($row && (int)$row['user_turns'] === 1 && $row['title'] === $automaticTitle) {
@@ -457,6 +457,26 @@ MEMORY RECORDS (JSON):
     }
 
     api_respond(500, ['error' => 'The chat service encountered an internal error.']);
+}
+
+/**
+ * A title from the first message: whole words only, with "…" when shortened.
+ * (A cloud model replaces it with a better one after the first reply.)
+ */
+function conversation_auto_title(string $text): string
+{
+    $text = trim(preg_replace('/\s+/', ' ', $text) ?? '');
+    if (mb_strlen($text) <= 60) {
+        return $text !== '' ? $text : 'New conversation';
+    }
+
+    $cut = mb_substr($text, 0, 60);
+    $space = mb_strrpos($cut, ' ');
+    if ($space !== false && $space > 30) {
+        $cut = mb_substr($cut, 0, $space);
+    }
+
+    return rtrim($cut, " ,.;:-") . '…';
 }
 
 /**

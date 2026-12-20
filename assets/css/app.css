@@ -770,6 +770,8 @@ svg {
 
 .message-content th,
 .message-content td {
+  /* Keep whole words in table columns; a wide table scrolls inside .table-wrap. */
+  overflow-wrap: break-word;
   padding: var(--space-xxs) var(--space-sm);
   border-bottom: 1px solid var(--hairline);
   text-align: left;

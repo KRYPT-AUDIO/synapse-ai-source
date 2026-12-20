@@ -3,6 +3,17 @@
 
   const $ = selector => document.querySelector(selector);
 
+  // iPhone/iPad Safari zooms in when a text box is tapped if its text looks smaller
+  // than 16px (for example with Safari's Page Zoom below 100%), and doesn't zoom back
+  // out. maximum-scale stops that auto-zoom; on iOS people can still pinch to zoom.
+  // Other systems are left alone, because there it would block pinch-zoom.
+  const isAppleTouch = /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+    (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const viewportMeta = document.querySelector('meta[name="viewport"]');
+  if (isAppleTouch && viewportMeta && !/maximum-scale/.test(viewportMeta.content)) {
+    viewportMeta.content += ', maximum-scale=1';
+  }
+
   const prompt = $('#prompt');
   const messages = $('#messages');
   const welcome = $('#welcome');
@@ -776,16 +787,19 @@
     prompt.focus();
   }
 
-  async function newChat() {
+  // A new chat is only created on the server when its first message is sent,
+  // so tapping "New chat" no longer leaves empty conversations in the Library.
+  function newChat() {
     if (busy) return;
 
     showPage('chat');
-
-    try {
-      await createConversation();
-    } catch (error) {
-      showToast(error.message || 'Could not create a conversation.');
-    }
+    currentConversationId = null;
+    localStorage.removeItem('synapse_active_conversation');
+    resetView();
+    renderHistory();
+    $('#historyPanel').classList.remove('open');
+    $('#historyPanel').setAttribute('aria-hidden', 'true');
+    prompt.focus();
   }
 
   async function loadConversation(id) {
