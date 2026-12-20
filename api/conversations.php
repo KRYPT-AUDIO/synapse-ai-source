@@ -23,6 +23,7 @@ try {
                          WHERE m.conversation_id = c.id) AS message_count
                  FROM conversations c
                  WHERE c.user_id = ?
+                   AND EXISTS (SELECT 1 FROM messages e WHERE e.conversation_id = c.id)
                  ORDER BY c.updated_at DESC'
             );
             $stmt->execute([$userId]);
@@ -36,6 +37,7 @@ try {
                          WHERE m.conversation_id = c.id) AS message_count
                  FROM conversations c
                  WHERE c.user_id IS NULL AND c.device_token_hash = ?
+                   AND EXISTS (SELECT 1 FROM messages e WHERE e.conversation_id = c.id)
                  ORDER BY c.updated_at DESC'
             );
             $stmt->execute([device_token_hash()]);

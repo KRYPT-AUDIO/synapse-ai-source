@@ -414,7 +414,7 @@ final class LlmThinkFilter
  * Run a cURL request whose response arrives line by line. $onLine gets each
  * line; returning false from it stops the request.
  */
-function llm_curl_lines(string $url, array $headers, string $body, int $timeout, callable $onLine, bool $stream): array
+function llm_curl_lines(string $url, array $headers, string $body, int $timeout, callable $onLine, bool $stream, int $stallSeconds = 25): array
 {
     $buffer = '';
     $raw = '';
@@ -427,11 +427,32 @@ function llm_curl_lines(string $url, array $headers, string $body, int $timeout,
         CURLOPT_HTTPHEADER => $headers,
         CURLOPT_CONNECTTIMEOUT => 6,
         CURLOPT_TIMEOUT => max(30, $timeout),
-        // Give up on a connection that stalls for 25 seconds, so the next provider can answer.
+        // Give up on a connection that stalls, so the next provider can answer.
         CURLOPT_LOW_SPEED_LIMIT => 1,
-        CURLOPT_LOW_SPEED_TIME => 25,
+        CURLOPT_LOW_SPEED_TIME => $stallSeconds,
         CURLOPT_FOLLOWLOCATION => false,
     ];
+
+    if ($stream) {
+        // While waiting for a slow model, send the browser a blank line every few
+        // seconds. The browser ignores it, but writing it is how PHP learns that the
+        // user pressed Stop or left, so the model can be stopped straight away.
+        $lastPing = microtime(true);
+        $options[CURLOPT_NOPROGRESS] = false;
+        $options[CURLOPT_XFERINFOFUNCTION] = static function () use (&$lastPing, &$aborted): int {
+            if (microtime(true) - $lastPing < 3) {
+                return 0;
+            }
+            $lastPing = microtime(true);
+            echo "\n";
+            flush();
+            if (connection_aborted()) {
+                $aborted = true;
+                return 1; // Non-zero stops the transfer.
+            }
+            return 0;
+        };
+    }
 
     $options[CURLOPT_WRITEFUNCTION] = static function ($ch, string $chunk) use (&$buffer, &$raw, &$aborted, $onLine, $stream): int {
         $status = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
@@ -677,7 +698,7 @@ function llm_call_ollama(
         $provider['base_url'] . '/api/chat',
         ['Content-Type: application/json', 'Accept: application/json'],
         (string)json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
-        max(120, (int)$config['general']['request_timeout']),
+        max(240, (int)$config['general']['request_timeout']),
         static function (string $line) use (&$text, &$final, $onDelta): bool {
             $event = json_decode(trim($line), true);
             if (!is_array($event)) {
@@ -698,7 +719,10 @@ function llm_call_ollama(
             }
             return true;
         },
-        $stream
+        $stream,
+        // The local model is the last resort and runs on the CPU: reading an image or a
+        // long conversation can take a minute or more before the first word.
+        180
     );
 
     if ($result['aborted']) {
