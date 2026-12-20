@@ -98,7 +98,15 @@ declare(strict_types=1);
       <div class="composer" id="composer">
         <textarea id="prompt" rows="1" maxlength="12000" placeholder="Message Synapse..." aria-label="Message Synapse AI"></textarea>
         <div class="composer-bottom">
-          <div class="composer-hint"><span class="sparkle">✧</span> Your ideas, without the limits.</div>
+          <label class="mode-picker" title="Choose how Synapse answers">
+            <span class="sparkle" aria-hidden="true">✧</span>
+            <span class="visually-hidden">Model</span>
+            <select id="modelMode">
+              <option value="auto">Auto</option>
+              <option value="fast">Fast</option>
+              <option value="smart">Smart</option>
+            </select>
+          </label>
           <div class="composer-controls">
             <span class="char-count" id="charCount">0 / 12000</span>
             <button class="send-button" id="sendButton" aria-label="Send message" disabled>
