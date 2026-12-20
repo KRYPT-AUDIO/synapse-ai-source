@@ -413,6 +413,7 @@ declare(strict_types=1);
 
         <button class="auth-submit" id="authSubmit" type="submit">Sign in</button>
         <p class="auth-error" id="authError" role="alert"></p>
+        <button type="button" class="auth-link" id="forgotLink">Forgot your password?</button>
       </form>
     </div>
 
@@ -421,6 +422,8 @@ declare(strict_types=1);
         <div class="account-profile-avatar" id="profileAvatar">S</div>
         <div><b id="profileName"></b><small id="profileEmail"></small></div>
       </div>
+      <p class="account-verify" id="verifyStatus" hidden></p>
+      <button type="button" class="pill-button" id="resendVerify" hidden>Resend confirmation email</button>
       <p class="account-sync-note">Your conversations are saved to your Synapse account and can be accessed on other devices.</p>
       <button class="auth-submit logout-button" id="logoutButton" type="button">Sign out</button>
     </div>
