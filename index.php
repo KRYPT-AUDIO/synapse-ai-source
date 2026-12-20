@@ -112,6 +112,9 @@ declare(strict_types=1);
           </label>
           <div class="composer-controls">
             <span class="char-count" id="charCount">0 / 12000</span>
+            <button type="button" class="voice-button" id="voiceButton" aria-label="Speak your message" title="Speak your message" hidden>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>
+            </button>
             <button class="send-button" id="sendButton" aria-label="Send message" disabled>
               <svg viewBox="0 0 24 24"><path d="M12 19V5m-7 7 7-7 7 7"/></svg>
             </button>
