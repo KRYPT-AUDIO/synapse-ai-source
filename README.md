@@ -1,49 +1,170 @@
-# Synapse AI — AION LABS integration
+Synapse AI — Technical Documentation
 
-This version replaces the n8n webhook backend with the AION LABS OpenAI-compatible Chat Completions API. The existing frontend, authentication, MySQL conversations, conversation ownership and message history are retained.
+Overview
 
-## Requirements
-- PHP 8.1+ with cURL and mbstring enabled
-- HTTPS
-- Existing Synapse AI MySQL database and `/etc/synapse-ai/database.ini`
-- An active AION LABS API key
+Synapse AI is an AI-powered conversational platform developed by Synapse Labs UK Ltd.
 
-## Server configuration
-Set these environment variables in the PHP-FPM pool or another protected server-side environment:
+The application provides an interactive chat interface with persistent conversation management, user authentication, message history and server-side AI processing.
 
-- `SYNAPSE_AION_API_KEY` — required; keep secret
-- `SYNAPSE_AION_MODEL` — optional; defaults to `aion-labs/aion-3.5-mini`
-- `SYNAPSE_AION_BASE_URL` — optional; defaults to `https://api.aionlabs.ai/v1`
-- `SYNAPSE_TIMEOUT` — optional; defaults to `120`
-- `SYNAPSE_SYSTEM_PROMPT` — optional system instruction for Synapse AI
+The existing application architecture supports multiple AI providers through a centralised provider configuration, allowing backend model integrations to be managed independently of the frontend.
 
-Never put the API key in JavaScript, HTML, `config.php`, Git, or a publicly accessible file. Do not paste it into ChatGPT.
+The platform retains its existing authentication system, MySQL database, conversation ownership, message history and streaming chat functionality.
 
-## Model selection
-The default is `aion-labs/aion-3.5-mini` to limit token costs. To use the full model, set:
+System Requirements
 
-```sh
-SYNAPSE_AION_MODEL=aion-labs/aion-3.5
-```
+* PHP 8.5+ (PHP 8.1+ compatibility where supported by the codebase).
+* MySQL or MariaDB.
+* PHP cURL extension.
+* PHP mbstring extension.
+* Apache or nginx web server.
+* HTTPS enabled.
+* Existing Synapse AI database configuration.
+* Valid credentials for any enabled AI providers.
 
-The model catalogue and pricing can change. Check https://www.aionlabs.ai/docs/models/ before selecting a model. The documented rates at the time this integration was prepared are:
+Server Configuration
 
-| Model | Input / 1M tokens | Output / 1M tokens |
-|---|---:|---:|
-| Aion 3.5 Mini | $0.70 | $1.40 |
-| Aion 3.5 | $3.00 | $6.00 |
+Synapse AI uses protected server-side configuration for database connectivity, AI provider credentials and application settings.
 
-The documented Free tier has 15 requests/minute and 20,000 tokens/minute and 20,000 tokens/day. Its API keys require payment-card verification to activate (the documentation says the card is verified and not charged). Confirm the account's billing/credit status in the AION dashboard; do not assume model usage is free just because the account is on the Free tier.
+Provider configuration should remain outside the publicly accessible web directory.
 
-## API behaviour
-- PHP sends `POST /v1/chat/completions` with `model` and role-based `messages`.
-- The API key is sent as `Authorization: Bearer ...` from the server only.
-- The latest 24 messages are sent as context; all messages remain stored in MySQL.
-- The browser-facing response remains `{ ok, reply, conversation_id }`, so the existing chat UI does not need to change.
-- Replies stream by default. The frontend sends `stream: true` and `api/chat.php` answers with newline-delimited JSON (`application/x-ndjson`): one `start` event, a `delta` event for each piece of text, then `done` (the full reply and timing stats) or `error`. Requests without `stream` still get the single JSON response.
-- `action` can be `send` (default), `regenerate` (answer the latest user message again, replacing the reply) or `edit` (replace the latest user message, then answer it).
-- If the browser stops a reply, generation stops and whatever text had arrived is saved.
-- Streaming turns off PHP output buffering and Apache gzip for that response and sends `X-Accel-Buffering: no` for nginx.
+The existing provider configuration is maintained separately from the application source code.
 
-## Deployment safety
-Deploy to `test.trysynapse.co.uk` only after backing up the current test directory and database. Configure the API key in the server environment, run `php -l` on the changed PHP files, then test a new conversation, follow-up turn, existing conversation, reset, missing key, invalid key and rate-limit response. Do not deploy to `chat.trysynapse.co.uk` until test approval.
+Configuration requirements:
+
+* API credentials must remain server-side.
+* Provider credentials must never be exposed to browser-side JavaScript or HTML.
+* Sensitive configuration files must be excluded from Git.
+* Production and testing environments should maintain separate configurations.
+* Changes to provider settings should not require unnecessary frontend modifications.
+
+AI Provider Architecture
+
+Synapse AI uses a centralised provider architecture to manage communication with supported AI services.
+
+The architecture is designed to support:
+
+* Multiple AI providers.
+* Provider-specific API configuration.
+* Model selection.
+* Secure API authentication.
+* Configurable request timeouts.
+* Context-aware conversations.
+* Consistent response handling.
+* Provider-specific error handling.
+
+Provider integrations should remain modular, allowing individual providers to be enabled, disabled, configured or replaced without rebuilding the entire application.
+
+Conversation Management
+
+Synapse AI maintains persistent conversation records using its existing MySQL database.
+
+Core functionality includes:
+
+* Creating new conversations.
+* Retrieving existing conversations.
+* Maintaining conversation ownership.
+* Persisting user and assistant messages.
+* Loading previous conversation history.
+* Continuing existing conversations.
+* Resetting conversations.
+* Regenerating assistant responses.
+* Editing previously submitted user messages.
+
+Conversation data must remain associated with the authenticated user to prevent unauthorised access.
+
+Message Processing
+
+Messages are processed server-side before being forwarded to the configured AI provider.
+
+The application maintains role-based conversation context, allowing the AI to reference previous messages when generating responses.
+
+The frontend and backend communicate using the application’s existing response format.
+
+Where streaming is enabled, responses are delivered incrementally rather than waiting for the entire generation to finish.
+
+Streaming Protocol
+
+The streaming implementation uses newline-delimited JSON (NDJSON).
+
+Supported events include:
+
+* start — initialises the response.
+* delta — delivers incremental response content.
+* done — signals completion and returns final response information.
+* error — communicates generation or processing failures.
+
+Non-streaming requests continue to support standard JSON responses.
+
+Message Actions
+
+The chat system supports the following actions:
+
+* send — submits a new message.
+* regenerate — generates a replacement response to the latest user message.
+* edit — replaces the latest user message and generates a new response.
+
+If a generation is interrupted by the browser, the application should preserve any response content already received, where supported by the existing implementation.
+
+Security Requirements
+
+Security must be maintained across all application components.
+
+* Enforce authenticated access to conversation endpoints.
+* Verify conversation ownership before retrieving or modifying messages.
+* Protect API credentials and database credentials.
+* Validate and sanitise incoming requests.
+* Use secure database queries.
+* Avoid exposing internal errors, credentials or sensitive configuration.
+* Maintain HTTPS across all environments.
+* Keep sensitive files outside the public webroot.
+* Ensure configuration files and generated data are excluded from source control.
+
+Deployment and Testing
+
+All application changes must be tested in the staging environment before production deployment.
+
+Staging environment: test.trysynapse.co.uk
+
+Production environment: chat.trysynapse.co.uk
+
+Deployment Procedure
+
+1. Back up the existing staging application directory.
+2. Back up the staging database.
+3. Apply the required application changes.
+4. Verify PHP syntax using php -l.
+5. Check file ownership and permissions.
+6. Verify provider configuration.
+7. Test authentication and conversation access.
+8. Test new conversations and existing conversation history.
+9. Test message submission and streaming.
+10. Test regeneration and message editing.
+11. Test interrupted generations.
+12. Test provider errors, missing credentials and rate limits.
+13. Review application and server logs.
+
+Production Deployment
+
+Production deployment must only proceed after staging verification and approval.
+
+Do not deploy unverified changes directly to chat.trysynapse.co.uk.
+
+Maintain a recoverable backup before every production release.
+
+Development Principles
+
+All future Synapse AI development should follow these principles:
+
+* Preserve existing application functionality unless a change is explicitly required.
+* Keep backend integrations modular and maintainable.
+* Avoid unnecessary external dependencies.
+* Keep frontend and backend responsibilities clearly separated.
+* Maintain compatibility with the existing database structure.
+* Prioritise security, reliability and performance.
+* Avoid duplicating existing functionality.
+* Keep documentation aligned with the actual deployed codebase.
+
+Project ownership: Synapse Labs UK Ltd
+Application: Synapse AI
+Staging: test.trysynapse.co.uk
+Production: chat.trysynapse.co.uk
