@@ -9,6 +9,7 @@ declare(strict_types=1);
 
 $_SERVER['REQUEST_METHOD'] = $_SERVER['REQUEST_METHOD'] ?? 'GET';
 require __DIR__ . '/api/bootstrap.php';
+require __DIR__ . '/api/lib/attachments.php';
 
 // bootstrap.php sets JSON headers for the API; this page is HTML.
 header('Content-Type: text/html; charset=utf-8');
@@ -42,7 +43,7 @@ try {
             $title = (string)$share['title'];
             $sharedAt = (string)$share['updated_at'];
             $stmt = $pdo->prepare(
-                'SELECT role, content FROM messages
+                'SELECT id, role, content FROM messages
                  WHERE conversation_id = ? AND id <= ? AND role IN ("user", "assistant")
                  ORDER BY id ASC'
             );
@@ -52,7 +53,7 @@ try {
     } elseif ($conversationId !== '' && ($conversation = owned_conversation($conversationId))) {
         $title = (string)$conversation['title'];
         $stmt = $pdo->prepare(
-            'SELECT role, content FROM messages
+            'SELECT id, role, content FROM messages
              WHERE conversation_id = ? AND role IN ("user", "assistant")
              ORDER BY id ASC'
         );
@@ -63,6 +64,9 @@ try {
     error_log('Synapse share page error: ' . $e->getMessage());
     $title = null;
 }
+
+// File names only: shared links never expose the files themselves.
+$files = isset($pdo) && $messages ? attachments_for_messages($pdo, array_column($messages, 'id')) : [];
 
 $found = $title !== null;
 if (!$found) {
@@ -114,6 +118,13 @@ $pageTitle = $found ? $title . ' · Synapse AI' : 'Conversation not found · Syn
         <div class="message-avatar <?= $role ?>"><?= $role === 'user' ? 'U' : 'S' ?></div>
         <div class="message-body">
           <div class="message-meta"><div class="message-label"><?= $role === 'user' ? 'USER' : 'SYNAPSE' ?></div></div>
+<?php if (!empty($files[(int)$message['id']])): ?>
+          <div class="message-files">
+<?php foreach ($files[(int)$message['id']] as $file): ?>
+            <span class="file-chip"><span class="file-chip-kind"><?= $file['kind'] === 'image' ? 'Image' : 'File' ?></span><?= $h((string)$file['name']) ?></span>
+<?php endforeach; ?>
+          </div>
+<?php endif; ?>
           <div class="message-content"><?= nl2br($h((string)$message['content'])) ?></div>
         </div>
       </article>

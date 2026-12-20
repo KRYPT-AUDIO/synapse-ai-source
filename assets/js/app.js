@@ -259,7 +259,7 @@
     }
   }
 
-  function appendMessage(role, text, pending = false) {
+  function appendMessage(role, text, pending = false, attachments = []) {
     welcome.hidden = true;
 
     const element = document.createElement('article');
@@ -290,6 +290,7 @@
               <div class="message-stats-row"><span>Generation speed</span><strong data-stat="speed">--</strong></div>
             </div>` : ''}
         </div>
+        ${attachments.length ? `<div class="message-files">${attachments.map(renderAttachment).join('')}</div>` : ''}
         <div class="message-content"></div>
         <div class="message-actions"></div>
       </div>`;
@@ -589,7 +590,7 @@
     const length = prompt.value.length;
     charCount.textContent = `${length.toLocaleString()} / 12000`;
     // While a reply is streaming, the send button becomes a Stop button.
-    sendButton.disabled = !busy && !prompt.value.trim();
+    sendButton.disabled = !busy && !prompt.value.trim() && !readyFiles().length;
     sendButton.classList.toggle('stop', busy);
     sendButton.setAttribute('aria-label', busy ? 'Stop generating' : 'Send message');
     sendButton.title = busy ? 'Stop generating' : '';
@@ -610,8 +611,8 @@
 
     items.forEach(item => {
       if (!['user', 'assistant'].includes(item.role)) return;
-      turns.push({ role: item.role, content: item.content });
-      appendMessage(item.role, item.content);
+      turns.push({ role: item.role, content: item.content, attachments: item.attachments || [] });
+      appendMessage(item.role, item.content, false, item.attachments || []);
     });
   }
 
@@ -976,11 +977,11 @@
    *   regenerate: answer the latest user message again
    *   edit:       replace the latest user message, then answer it
    */
-  async function generate({ action = 'send', message = '' }) {
+  async function generate({ action = 'send', message = '', attachments = [] }) {
     if (busy) return;
 
     const value = message.trim();
-    if (action !== 'regenerate' && !value) return;
+    if (action !== 'regenerate' && !value && !(action === 'send' && attachments.length)) return;
     if (action !== 'send' && !currentConversationId) return;
 
     // Close any edit box left open: once a new turn starts it would edit the wrong message.
@@ -1019,8 +1020,8 @@
       const lastUser = userElements[userElements.length - 1];
 
       if (action === 'send') {
-        appendMessage('user', value);
-        turns.push({ role: 'user', content: value });
+        appendMessage('user', value, false, attachments);
+        turns.push({ role: 'user', content: value, attachments });
       } else {
         if (!lastUser) throw new Error('There is no message to answer again.');
         removeMessagesAfter(lastUser);
@@ -1050,7 +1051,8 @@
           message: value,
           conversation_id: conversationId,
           preferences: settings,
-          mode: modelMode()
+          mode: modelMode(),
+          attachment_ids: action === 'send' ? attachments.map(file => file.id) : []
         }, controller.signal, event => {
           if (event.type === 'delta') {
             reply += event.text;
@@ -1121,13 +1123,190 @@
     if (busy) return;
     if (recognition) recognition.stop();
 
+    // Suggestions and Explore prompts pass text and never carry files.
     const value = (text ?? prompt.value).trim();
-    if (!value) return;
+    const files = text === undefined ? readyFiles() : [];
 
-    prompt.value = '';
+    if (text === undefined && pendingFiles.some(item => item.status === 'uploading')) {
+      showToast('Wait for your files to finish uploading.');
+      return;
+    }
+    if (!value && !files.length) return;
+
+    if (text === undefined) {
+      prompt.value = '';
+      pendingFiles.forEach(item => item.previewUrl && URL.revokeObjectURL(item.previewUrl));
+      pendingFiles = pendingFiles.filter(item => item.status === 'uploading');
+      renderTray();
+    }
     updateControls();
-    generate({ action: 'send', message: value });
+    generate({
+      action: 'send',
+      message: value,
+      attachments: files.map(({ id, kind, name, size, mime }) => ({ id, kind, name, size, mime }))
+    });
   }
+
+  /* ---------- Attachments ---------- */
+
+  let pendingFiles = [];
+  const tray = $('#attachmentTray');
+  const fileInput = $('#fileInput');
+
+  function readyFiles() {
+    return pendingFiles.filter(item => item.status === 'ready');
+  }
+
+  function formatSize(bytes) {
+    if (bytes < 1024) return `${bytes} B`;
+    if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
+    return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+  }
+
+  function fileUrl(id) {
+    return `api/uploads.php?action=view&id=${encodeURIComponent(id)}`;
+  }
+
+  function extensionLabel(name) {
+    const extension = String(name).split('.').pop();
+    return extension && extension !== name ? extension.slice(0, 4).toUpperCase() : 'FILE';
+  }
+
+  // A file inside a sent message: images show inline, documents as a chip that opens the file.
+  function renderAttachment(file) {
+    if (file.kind === 'image') {
+      return `<a href="${fileUrl(file.id)}" target="_blank" rel="noopener" title="${esc(file.name)}">
+        <img class="message-image" src="${fileUrl(file.id)}" alt="${esc(file.name)}" loading="lazy">
+      </a>`;
+    }
+    return `<a class="file-chip" href="${fileUrl(file.id)}" target="_blank" rel="noopener">
+      <span class="file-chip-kind">${esc(extensionLabel(file.name))}</span>${esc(file.name)}
+    </a>`;
+  }
+
+  function renderTray() {
+    tray.hidden = pendingFiles.length === 0;
+    tray.innerHTML = '';
+
+    pendingFiles.forEach(item => {
+      const chip = document.createElement('div');
+      chip.className = `attachment-chip${item.status === 'error' ? ' error' : ''}`;
+
+      const thumb = item.previewUrl
+        ? `<img src="${item.previewUrl}" alt="">`
+        : esc(extensionLabel(item.name));
+      const meta = item.status === 'uploading' ? 'Uploading…'
+        : item.status === 'error' ? esc(item.error)
+        : esc(formatSize(item.size));
+
+      chip.innerHTML = `
+        <span class="attachment-thumb">${thumb}</span>
+        <span class="attachment-text">
+          <span class="attachment-name" title="${esc(item.name)}">${esc(item.name)}</span>
+          <span class="attachment-meta">${meta}</span>
+        </span>
+        <button type="button" class="attachment-remove" aria-label="Remove ${esc(item.name)}">×</button>`;
+
+      chip.querySelector('.attachment-remove').addEventListener('click', () => removeFile(item));
+      tray.appendChild(chip);
+    });
+
+    updateControls();
+  }
+
+  async function uploadFile(file) {
+    if (pendingFiles.length >= 6) {
+      showToast('Attach up to 6 files per message.');
+      return;
+    }
+
+    const item = {
+      name: file.name || 'pasted-image.png',
+      size: file.size,
+      status: 'uploading',
+      previewUrl: file.type.startsWith('image/') ? URL.createObjectURL(file) : ''
+    };
+    pendingFiles.push(item);
+    renderTray();
+
+    const form = new FormData();
+    form.append('file', file, item.name);
+
+    try {
+      const headers = { Accept: 'application/json' };
+      if (deviceToken) headers['X-Device-Token'] = deviceToken;
+
+      const response = await fetch('api/uploads.php', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers,
+        body: form
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok || !data.attachment) throw new Error(data.error || `Upload failed (${response.status})`);
+
+      Object.assign(item, data.attachment, { status: 'ready' });
+    } catch (error) {
+      Object.assign(item, { status: 'error', error: error.message || 'Upload failed.' });
+    }
+
+    // The item may have been removed while uploading.
+    if (!pendingFiles.includes(item)) {
+      if (item.status === 'ready') api('api/uploads.php', { action: 'delete', id: item.id }).catch(() => {});
+      return;
+    }
+    renderTray();
+  }
+
+  function removeFile(item) {
+    pendingFiles = pendingFiles.filter(other => other !== item);
+    if (item.previewUrl) URL.revokeObjectURL(item.previewUrl);
+    if (item.status === 'ready') api('api/uploads.php', { action: 'delete', id: item.id }).catch(() => {});
+    renderTray();
+  }
+
+  function addFiles(list) {
+    [...list].forEach(uploadFile);
+  }
+
+  $('#attachButton').addEventListener('click', () => fileInput.click());
+  fileInput.addEventListener('change', () => {
+    addFiles(fileInput.files);
+    fileInput.value = '';
+  });
+
+  // Paste images (for example screenshots) straight into the message box.
+  prompt.addEventListener('paste', event => {
+    const files = [...(event.clipboardData?.files || [])];
+    if (files.length) {
+      event.preventDefault();
+      addFiles(files);
+    }
+  });
+
+  // Drop files anywhere on the chat page.
+  const dropZone = $('#chatPage');
+  let dragDepth = 0;
+  dropZone.addEventListener('dragenter', event => {
+    if (![...(event.dataTransfer?.types || [])].includes('Files')) return;
+    event.preventDefault();
+    dragDepth++;
+    $('#composer').classList.add('dragging');
+  });
+  dropZone.addEventListener('dragover', event => {
+    if ([...(event.dataTransfer?.types || [])].includes('Files')) event.preventDefault();
+  });
+  dropZone.addEventListener('dragleave', () => {
+    dragDepth = Math.max(0, dragDepth - 1);
+    if (!dragDepth) $('#composer').classList.remove('dragging');
+  });
+  dropZone.addEventListener('drop', event => {
+    if (!event.dataTransfer?.files?.length) return;
+    event.preventDefault();
+    dragDepth = 0;
+    $('#composer').classList.remove('dragging');
+    addFiles(event.dataTransfer.files);
+  });
 
   /* ---------- Library search ---------- */
 

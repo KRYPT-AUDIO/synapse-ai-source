@@ -36,6 +36,7 @@ function llm_default_models(): array
             'fast' => ['llama-3.1-8b-instant', 'openai/gpt-oss-20b'],
             'auto' => ['llama-3.3-70b-versatile', 'openai/gpt-oss-120b'],
             'smart' => ['openai/gpt-oss-120b', 'moonshotai/kimi-k2-instruct', 'llama-3.3-70b-versatile'],
+            'vision' => ['meta-llama/llama-4-scout-17b-16e-instruct', 'meta-llama/llama-4-maverick-17b-128e-instruct'],
         ],
         'cerebras' => [
             'fast' => ['llama3.1-8b'],
@@ -46,6 +47,7 @@ function llm_default_models(): array
             'fast' => ['meta-llama/llama-3.3-70b-instruct:free', 'mistralai/mistral-small-3.2-24b-instruct:free'],
             'auto' => ['meta-llama/llama-3.3-70b-instruct:free', 'deepseek/deepseek-chat-v3-0324:free'],
             'smart' => ['deepseek/deepseek-chat-v3-0324:free', 'qwen/qwen3-235b-a22b:free', 'meta-llama/llama-3.3-70b-instruct:free'],
+            'vision' => ['meta-llama/llama-4-maverick:free', 'qwen/qwen2.5-vl-72b-instruct:free', 'google/gemma-3-27b-it:free', 'mistralai/mistral-small-3.2-24b-instruct:free'],
         ],
         'huggingface' => [
             'fast' => ['meta-llama/Llama-3.1-8B-Instruct'],
@@ -56,6 +58,7 @@ function llm_default_models(): array
             'fast' => ['qwen3.5:0.8b'],
             'auto' => ['qwen3.5:0.8b'],
             'smart' => ['qwen3.5:0.8b'],
+            'vision' => ['qwen3.5:0.8b'], // This local model can read images.
         ],
     ];
 }
@@ -74,6 +77,8 @@ function llm_model_label(string $model): string
         'moonshotai/kimi-k2-instruct' => 'Kimi K2',
         'qwen-3-235b-a22b-instruct-2507' => 'Qwen 3 235B',
         'qwen3.5:0.8b' => 'Synapse Local',
+        'meta-llama/llama-4-scout-17b-16e-instruct' => 'Llama 4 Scout',
+        'meta-llama/llama-4-maverick-17b-128e-instruct' => 'Llama 4 Maverick',
     ];
 
     if (isset($labels[$model])) {
@@ -202,7 +207,8 @@ function llm_candidates(string $mode): array
     );
     uasort($providers, static fn (array $a, array $b): int => $a['priority'] <=> $b['priority']);
 
-    $tiers = array_values(array_unique([$mode, 'auto', 'smart', 'fast']));
+    // Image requests may only go to models that can see images.
+    $tiers = $mode === 'vision' ? ['vision'] : array_values(array_unique([$mode, 'auto', 'smart', 'fast']));
     $candidates = [];
     $seen = [];
 
@@ -212,7 +218,7 @@ function llm_candidates(string $mode): array
                 continue;
             }
 
-            $models = $provider[$tier . '_models'] ?: $defaults[$provider['id']][$tier];
+            $models = ($provider[$tier . '_models'] ?? []) ?: ($defaults[$provider['id']][$tier] ?? []);
             $available = null;
 
             foreach ($models as $model) {
@@ -242,7 +248,7 @@ function llm_candidates(string $mode): array
         && ($candidates === [] || $config['general']['fallback_to_ollama']);
 
     if ($useOllama) {
-        $model = $ollama['auto_models'][0] ?? $defaults['ollama']['auto'][0];
+        $model = $ollama['auto_models'][0] ?? $defaults['ollama'][$mode === 'vision' ? 'vision' : 'auto'][0];
         $candidates[] = ['provider' => $ollama, 'model' => $model, 'tier' => 'local'];
     }
 
@@ -262,7 +268,11 @@ function llm_candidates(string $mode): array
  */
 function llm_generate(array $messages, array $options = [], ?callable $onDelta = null): array
 {
-    $mode = in_array($options['mode'] ?? 'auto', LLM_MODES, true) ? $options['mode'] : 'auto';
+    $mode = (string)($options['mode'] ?? 'auto');
+    $mode = in_array($mode, LLM_MODES, true) ? $mode : 'auto';
+    if (llm_has_images($messages)) {
+        $mode = 'vision';
+    }
     $config = llm_provider_config();
     $attempts = [];
     $last = null;
@@ -330,6 +340,22 @@ function llm_generate(array $messages, array $options = [], ?callable $onDelta =
         'stats' => [],
         'attempts' => $attempts,
     ];
+}
+
+/** True when any message carries an image part. */
+function llm_has_images(array $messages): bool
+{
+    foreach ($messages as $message) {
+        if (is_array($message['content'] ?? null)) {
+            foreach ($message['content'] as $part) {
+                if (($part['type'] ?? '') === 'image_url') {
+                    return true;
+                }
+            }
+        }
+    }
+
+    return false;
 }
 
 /**
@@ -606,6 +632,30 @@ function llm_call_ollama(
     $system = array_values(array_filter($messages, static fn ($m) => $m['role'] === 'system'));
     $turns = array_values(array_filter($messages, static fn ($m) => $m['role'] !== 'system'));
     $messages = array_merge($system, array_slice($turns, -8));
+
+    // Ollama takes images as a separate base64 list, not as content parts.
+    // Its context is small, so very long text (attached documents) is shortened.
+    $messages = array_map(static function (array $message): array {
+        $images = [];
+        if (is_array($message['content'])) {
+            $text = '';
+            foreach ($message['content'] as $part) {
+                if (($part['type'] ?? '') === 'text') {
+                    $text .= $part['text'];
+                } elseif (($part['type'] ?? '') === 'image_url') {
+                    $images[] = preg_replace('/^data:[^,]+,/', '', (string)$part['image_url']['url']);
+                }
+            }
+            $message['content'] = $text;
+        }
+        if ($message['role'] !== 'system' && mb_strlen($message['content']) > 8000) {
+            $message['content'] = mb_substr($message['content'], 0, 8000) . "\n[Shortened: the rest was too long for this model.]";
+        }
+        if ($images !== []) {
+            $message['images'] = $images;
+        }
+        return $message;
+    }, $messages);
 
     $payload = [
         'model' => $model,

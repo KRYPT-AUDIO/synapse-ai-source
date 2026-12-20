@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 require __DIR__ . '/bootstrap.php';
 require __DIR__ . '/lib/llm.php';
+require __DIR__ . '/lib/attachments.php';
 
 api_require_post();
 
@@ -32,8 +33,12 @@ try {
     $stream = !empty($data['stream']);
     $message = trim((string)($data['message'] ?? ''));
 
+    // Files uploaded beforehand and sent with this message (send only).
+    $attachmentIds = $action === 'send' && is_array($data['attachment_ids'] ?? null) ? $data['attachment_ids'] : [];
+
     if ($action !== 'regenerate') {
-        if ($message === '') {
+        // A message may be just files, without any text.
+        if ($message === '' && ($action !== 'send' || $attachmentIds === [])) {
             api_respond(422, ['error' => 'Write a message first.']);
         }
 
@@ -65,15 +70,23 @@ try {
     }
 
     if ($action === 'send') {
+        try {
+            $attachments = attachments_pending($pdo, $attachmentIds);
+        } catch (AttachmentError $e) {
+            api_respond(422, ['error' => $e->getMessage()]);
+        }
+
         // Save the user's message immediately, so it is retained if the provider fails.
         $stmt = $pdo->prepare(
             'INSERT INTO messages (conversation_id, role, content)
              VALUES (?, "user", ?)'
         );
         $stmt->execute([$conversationId, $message]);
+        attachments_claim($pdo, $attachments, $conversationId, (int)$pdo->lastInsertId());
 
-        // Use the first user message as the conversation title.
-        $title = mb_substr(preg_replace('/\s+/', ' ', $message), 0, 65);
+        // Use the first user message (or its first file's name) as the conversation title.
+        $titleSource = $message !== '' ? $message : (string)($attachments[0]['name'] ?? 'New conversation');
+        $title = mb_substr(preg_replace('/\s+/', ' ', $titleSource), 0, 65);
         $stmt = $pdo->prepare(
             'UPDATE conversations
              SET title = IF(title = "New conversation", ?, title),
@@ -109,7 +122,7 @@ try {
     // Cloud models get the last 24 turns; the router trims this for the local model.
     $limit = max(2, min(40, (int)$config['max_history_messages']));
     $stmt = $pdo->prepare(
-        'SELECT role, content
+        'SELECT id, role, content
          FROM messages
          WHERE conversation_id = :conversation_id
          ORDER BY id DESC
@@ -316,22 +329,18 @@ MEMORY RECORDS (JSON):
     }
     }
 
-    foreach ($history as $turn) {
-        if (!isset($turn['role'], $turn['content'])) {
-            continue;
-        }
-        $role = (string)$turn['role'];
-        if (!in_array($role, ['user', 'assistant'], true)) {
-            continue;
-        }
-        $messages[] = [
-            'role' => $role,
-            'content' => (string)$turn['content'],
-        ];
+    // Conversation turns, with attached documents as text and the latest images inline.
+    $history = array_values(array_filter(
+        $history,
+        static fn (array $turn): bool => in_array($turn['role'] ?? '', ['user', 'assistant'], true)
+    ));
+    foreach (attachments_build_messages($pdo, $history) as $turnMessage) {
+        $messages[] = $turnMessage;
     }
 
     // Auto picks a strong general model; Fast a small quick one; Smart the largest available.
-    $mode = in_array($data['mode'] ?? 'auto', LLM_MODES, true) ? $data['mode'] : 'auto';
+    $mode = (string)($data['mode'] ?? 'auto');
+    $mode = in_array($mode, LLM_MODES, true) ? $mode : 'auto';
 
     // Nothing below writes to the session, so release its lock. Otherwise every
     // other request from this browser would wait until the reply finished.
