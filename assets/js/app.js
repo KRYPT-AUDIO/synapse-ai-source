@@ -33,231 +33,8 @@
     setTimeout(() => toast.classList.remove('show'), 3200);
   }
 
-  /* ---------- Markdown ----------
-     A small renderer for the markdown chat models write. Every piece of text
-     is escaped before any tag is added, so model output can never inject HTML.
-     It copes with unfinished input (an open code fence mid-stream). */
-
-  function renderInline(text) {
-    const codeSpans = [];
-    let output = text.replace(/`([^`\n]+)`/g, (_, code) => {
-      codeSpans.push(`<code>${esc(code)}</code>`);
-      return `\u0000${codeSpans.length - 1}\u0000`;
-    });
-
-    output = esc(output);
-    output = output.replace(
-      /\[([^\]\n]+)\]\((https?:\/\/[^\s)]+|mailto:[^\s)]+)\)/g,
-      '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>'
-    );
-    output = output.replace(
-      /(^|[\s(])(https?:\/\/[^\s<)]+[^\s<).,;:!?'"])/g,
-      '$1<a href="$2" target="_blank" rel="noopener noreferrer">$2</a>'
-    );
-    output = output.replace(/\*\*(?=\S)([\s\S]*?\S)\*\*/g, '<strong>$1</strong>');
-    output = output.replace(/__(?=\S)([\s\S]*?\S)__/g, '<strong>$1</strong>');
-    output = output.replace(/(^|[^*\w])\*(?=\S)([^*\n]*?\S)\*(?!\*)/g, '$1<em>$2</em>');
-    output = output.replace(/(^|[^_\w])_(?=\S)([^_\n]*?\S)_(?![_\w])/g, '$1<em>$2</em>');
-    output = output.replace(/~~(?=\S)([\s\S]*?\S)~~/g, '<del>$1</del>');
-
-    return output.replace(/\u0000(\d+)\u0000/g, (_, index) => codeSpans[Number(index)]);
-  }
-
-  const keywordPattern = new RegExp('^(?:' + [
-    'abstract', 'and', 'as', 'async', 'await', 'break', 'case', 'catch', 'class', 'const',
-    'continue', 'def', 'default', 'del', 'do', 'echo', 'elif', 'else', 'enum', 'except',
-    'export', 'extends', 'false', 'False', 'final', 'finally', 'fn', 'for', 'foreach',
-    'from', 'func', 'function', 'global', 'go', 'if', 'impl', 'implements', 'import', 'in',
-    'interface', 'is', 'lambda', 'let', 'match', 'mut', 'new', 'nil', 'None', 'not', 'null',
-    'or', 'package', 'pass', 'private', 'protected', 'pub', 'public', 'raise', 'readonly',
-    'require', 'return', 'self', 'static', 'struct', 'super', 'switch', 'this', 'throw',
-    'true', 'True', 'try', 'type', 'typeof', 'undefined', 'use', 'var', 'void', 'while',
-    'with', 'yield', 'SELECT', 'FROM', 'WHERE', 'INSERT', 'INTO', 'VALUES', 'UPDATE', 'SET',
-    'DELETE', 'CREATE', 'TABLE', 'JOIN', 'ON', 'ORDER', 'BY', 'GROUP', 'LIMIT', 'AND', 'OR', 'NOT'
-  ].join('|') + ')$');
-
-  // Comments, strings, numbers and words, in that order of priority.
-  const tokenPattern = /(\/\*[\s\S]*?(?:\*\/|$)|\/\/[^\n]*|<!--[\s\S]*?(?:-->|$)|#[^\n]*|--[^\n]*)|("(?:\\.|[^"\\\n])*"?|'(?:\\.|[^'\\\n])*'?|`(?:\\.|[^`\\])*`?)|(\b\d+(?:\.\d+)?\b)|([A-Za-z_$][\w$]*)/g;
-  const hashCommentLanguages = /^(py|python|sh|bash|shell|zsh|rb|ruby|r|yaml|yml|toml|ini|conf|perl|php|dockerfile|makefile)$/i;
-  const dashCommentLanguages = /^(sql|lua|haskell|hs)$/i;
-
-  function highlightCode(code, language) {
-    const allowHash = hashCommentLanguages.test(language);
-    const allowDash = dashCommentLanguages.test(language);
-    let output = '';
-    let last = 0;
-
-    code.replace(tokenPattern, (match, comment, string, number, word, offset) => {
-      let className = '';
-
-      if (comment) {
-        const isHash = match.startsWith('#');
-        const isDash = match.startsWith('--');
-        if ((isHash && !allowHash) || (isDash && !allowDash)) return match;
-        className = 'tok-comment';
-      } else if (string) {
-        className = 'tok-string';
-      } else if (number) {
-        className = 'tok-number';
-      } else if (word && keywordPattern.test(word)) {
-        className = 'tok-keyword';
-      } else {
-        return match;
-      }
-
-      output += esc(code.slice(last, offset)) + `<span class="${className}">${esc(match)}</span>`;
-      last = offset + match.length;
-      return match;
-    });
-
-    return output + esc(code.slice(last));
-  }
-
-  function renderCodeBlock(code, language) {
-    const label = language ? esc(language) : 'code';
-    return `<div class="code-block">
-      <div class="code-head">
-        <span class="code-language">${label}</span>
-        <button type="button" class="code-copy" data-copy-code>Copy</button>
-      </div>
-      <pre><code>${highlightCode(code, language)}</code></pre>
-    </div>`;
-  }
-
-  function renderList(lines) {
-    // Each line: { indent, ordered, text, start }. Nesting follows indentation.
-    let html = '';
-    const stack = [];
-
-    lines.forEach(line => {
-      while (stack.length && line.indent < stack[stack.length - 1].indent) {
-        html += `</li></${stack.pop().tag}>`;
-      }
-
-      const top = stack[stack.length - 1];
-      const tag = line.ordered ? 'ol' : 'ul';
-
-      if (!top || line.indent > top.indent) {
-        const start = line.ordered && line.start !== 1 ? ` start="${line.start}"` : '';
-        html += `<${tag}${start}>`;
-        stack.push({ indent: line.indent, tag });
-      } else {
-        html += '</li>';
-      }
-
-      html += `<li>${renderInline(line.text)}`;
-    });
-
-    while (stack.length) html += `</li></${stack.pop().tag}>`;
-    return html;
-  }
-
-  function renderTable(rows) {
-    const cells = row => row.trim().replace(/^\||\|$/g, '').split('|').map(cell => cell.trim());
-    const header = cells(rows[0]);
-    const body = rows.slice(2).map(cells);
-
-    return `<div class="table-wrap"><table>
-      <thead><tr>${header.map(cell => `<th>${renderInline(cell)}</th>`).join('')}</tr></thead>
-      <tbody>${body.map(row => `<tr>${header.map((_, i) => `<td>${renderInline(row[i] || '')}</td>`).join('')}</tr>`).join('')}</tbody>
-    </table></div>`;
-  }
-
-  function renderMarkdown(source) {
-    const lines = String(source).replace(/\r\n?/g, '\n').split('\n');
-    const listItem = /^(\s*)([-*+]|(\d+)[.)])\s+(.*)$/;
-    const tableDivider = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/;
-    const tableStart = index => lines[index].includes('|') && index + 1 < lines.length && tableDivider.test(lines[index + 1]);
-    let html = '';
-    let i = 0;
-
-    while (i < lines.length) {
-      const line = lines[i];
-
-      const fence = line.match(/^\s*(```|~~~)\s*([\w+#.-]*)/);
-      if (fence) {
-        const code = [];
-        i++;
-        while (i < lines.length && !lines[i].trim().startsWith(fence[1])) code.push(lines[i++]);
-        i++;
-        html += renderCodeBlock(code.join('\n'), fence[2]);
-        continue;
-      }
-
-      if (!line.trim()) {
-        i++;
-        continue;
-      }
-
-      const heading = line.match(/^(#{1,6})\s+(.*?)\s*#*$/);
-      if (heading) {
-        const level = Math.min(heading[1].length + 2, 6);
-        html += `<h${level}>${renderInline(heading[2])}</h${level}>`;
-        i++;
-        continue;
-      }
-
-      if (/^\s*([-*_])(\s*\1){2,}\s*$/.test(line)) {
-        html += '<hr>';
-        i++;
-        continue;
-      }
-
-      if (/^\s*>/.test(line)) {
-        const quote = [];
-        while (i < lines.length && /^\s*>/.test(lines[i])) {
-          quote.push(lines[i++].replace(/^\s*>\s?/, ''));
-        }
-        html += `<blockquote>${renderMarkdown(quote.join('\n'))}</blockquote>`;
-        continue;
-      }
-
-      if (tableStart(i)) {
-        const rows = [];
-        while (i < lines.length && lines[i].includes('|')) rows.push(lines[i++]);
-        html += renderTable(rows);
-        continue;
-      }
-
-      if (listItem.test(line)) {
-        const items = [];
-        while (i < lines.length) {
-          const match = lines[i].match(listItem);
-          if (match) {
-            items.push({
-              indent: match[1].replace(/\t/g, '    ').length,
-              ordered: Boolean(match[3]),
-              start: Number(match[3] || 1),
-              text: match[4]
-            });
-            i++;
-          } else if (lines[i].trim() && /^\s{2,}/.test(lines[i]) && items.length) {
-            // A wrapped continuation line belongs to the previous item.
-            items[items.length - 1].text += ' ' + lines[i++].trim();
-          } else {
-            break;
-          }
-        }
-        html += renderList(items);
-        continue;
-      }
-
-      const paragraph = [];
-      while (
-        i < lines.length &&
-        lines[i].trim() &&
-        !/^\s*(```|~~~|>|#{1,6}\s)/.test(lines[i]) &&
-        !listItem.test(lines[i]) &&
-        !tableStart(i)
-      ) {
-        paragraph.push(lines[i++]);
-      }
-      if (!paragraph.length) paragraph.push(lines[i++]); // Always make progress.
-      html +=`<p>${paragraph.map(renderInline).join('<br>')}</p>`;
-    }
-
-    return html;
-  }
+  // Markdown rendering lives in markdown.js, shared with the public share page.
+  const renderMarkdown = window.SynapseMarkdown.render;
 
   function renderPlain(text) {
     return esc(text).replace(/\n/g, '<br>');
@@ -776,7 +553,7 @@
     const targets = [
       { element: $('#historyItems'), className: 'history-entry-wrap' },
       { element: $('#libraryItems'), className: 'history-entry-wrap library-entry-wrap' }
-    ].filter(item => item.element);
+    ].filter(item => item.element && !(item.element.id === 'libraryItems' && searchActive()));
 
     const count = $('#libraryCount');
     if (count) {
@@ -1231,6 +1008,181 @@
     generate({ action: 'send', message: value });
   }
 
+  /* ---------- Library search ---------- */
+
+  const librarySearch = $('#librarySearch');
+  let searchTimer = 0;
+  let searchSequence = 0;
+
+  function searchActive() {
+    return Boolean(librarySearch && librarySearch.value.trim().length >= 2);
+  }
+
+  function highlight(text, query) {
+    const safe = esc(text);
+    const pattern = esc(query).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    return safe.replace(new RegExp(pattern, 'gi'), match => `<mark>${match}</mark>`);
+  }
+
+  function renderSearchResults(results, query) {
+    const target = $('#libraryItems');
+    $('#libraryHeading').textContent = 'Search results';
+    $('#libraryCount').textContent = `${results.length}${results.length === 30 ? '+' : ''} ${results.length === 1 ? 'match' : 'matches'}`;
+    target.innerHTML = '';
+
+    if (!results.length) {
+      target.innerHTML = `<div class="history-empty">No conversations mention “${esc(query)}”.</div>`;
+      return;
+    }
+
+    results.forEach(result => {
+      const item = document.createElement('div');
+      item.className = 'history-entry-wrap library-entry-wrap';
+
+      const open = document.createElement('button');
+      open.type = 'button';
+      open.className = 'history-entry search-result';
+      open.innerHTML = `<span class="search-result-title">${highlight(result.title || 'New conversation', query)}</span>` +
+        (result.snippet ? `<span class="search-result-snippet">${highlight(result.snippet, query)}</span>` : '');
+      open.addEventListener('click', () => loadConversation(result.id));
+
+      item.append(open);
+      target.appendChild(item);
+    });
+  }
+
+  async function runSearch() {
+    const query = librarySearch.value.trim();
+    const sequence = ++searchSequence;
+
+    if (query.length < 2) {
+      $('#libraryHeading').textContent = 'Recent conversations';
+      renderHistory();
+      return;
+    }
+
+    try {
+      const data = await api('api/conversations.php', { action: 'search', query });
+      // Ignore answers to older keystrokes that arrive late.
+      if (sequence === searchSequence) renderSearchResults(data.results || [], query);
+    } catch (error) {
+      if (sequence === searchSequence) showToast(error.message || 'Search failed.');
+    }
+  }
+
+  librarySearch?.addEventListener('input', () => {
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(runSearch, 250);
+  });
+
+  librarySearch?.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && librarySearch.value) {
+      event.stopPropagation();
+      librarySearch.value = '';
+      runSearch();
+    }
+  });
+
+  /* ---------- Share & export ---------- */
+
+  function currentTitle() {
+    return conversations.find(c => c.id === currentConversationId)?.title || 'Synapse conversation';
+  }
+
+  function renderShare(share) {
+    const status = $('#shareStatus');
+    const create = $('#createShare');
+
+    $('#shareLinkRow').hidden = !share;
+    $('#stopShare').hidden = !share;
+    $('#shareUrl').value = share ? share.url : '';
+    create.textContent = share ? 'Update link' : 'Create link';
+    create.disabled = Boolean(share) && share.newer_messages === 0;
+
+    if (!share) {
+      status.textContent = 'Anyone with the link can read this conversation as it is now. Messages you send later stay private unless you update the link.';
+    } else if (share.newer_messages > 0) {
+      const count = share.newer_messages;
+      status.textContent = `The link shows this conversation up to when you shared it. ${count} newer ${count === 1 ? 'message isn’t' : 'messages aren’t'} included: update the link to add ${count === 1 ? 'it' : 'them'}.`;
+    } else {
+      status.textContent = 'Anyone with this link can read this conversation. It is up to date.';
+    }
+  }
+
+  async function openShare() {
+    if (busy) return;
+    if (!currentConversationId || !turns.length) {
+      showToast('Start a conversation first.');
+      return;
+    }
+
+    $('#shareTitle').textContent = currentTitle();
+    renderShare(null);
+    $('#createShare').disabled = true;
+    $('#shareModal').hidden = false;
+
+    try {
+      const data = await api('api/conversations.php', { action: 'get', conversation_id: currentConversationId });
+      renderShare(data.share || null);
+    } catch (error) {
+      showToast(error.message || 'Could not load sharing details.');
+      $('#createShare').disabled = false;
+    }
+  }
+
+  function closeShare() {
+    $('#shareModal').hidden = true;
+  }
+
+  async function updateShare(action) {
+    const button = action === 'share' ? $('#createShare') : $('#stopShare');
+    button.disabled = true;
+
+    try {
+      const data = await api('api/conversations.php', { action, conversation_id: currentConversationId });
+      renderShare(data.share || null);
+
+      if (action === 'share' && data.share && await copyText(data.share.url)) {
+        showToast('Link copied.');
+      } else if (action === 'unshare') {
+        showToast('The link no longer works.');
+      }
+    } catch (error) {
+      showToast(error.message || 'Could not update the link.');
+      button.disabled = false;
+    }
+
+    // renderShare() set Create/Update; Stop is shown fresh each time it appears.
+    $('#stopShare').disabled = false;
+  }
+
+  function slugify(text) {
+    return text.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'conversation';
+  }
+
+  function exportMarkdown() {
+    const title = currentTitle();
+    const parts = [`# ${title}`, ''];
+
+    turns.forEach(turn => {
+      parts.push(turn.role === 'user' ? '## You' : '## Synapse', '', turn.content.trim(), '');
+    });
+
+    const blob = new Blob([parts.join('\n')], { type: 'text/markdown;charset=utf-8' });
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(blob);
+    link.download = `${slugify(title)}.md`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+  }
+
+  function exportPdf() {
+    // Opens a print-ready copy; the browser's print dialog offers "Save as PDF".
+    window.open(`share.php?c=${encodeURIComponent(currentConversationId)}&print=1`, '_blank', 'noopener');
+  }
+
   function openAccount() {
     $('#accountModal').hidden = false;
     $('#authError').textContent = '';
@@ -1455,6 +1407,18 @@
   $('#accountButton')?.addEventListener('click', openAccount);
   $('#accountLabel').addEventListener('click', openAccount);
   $('#closeAccount').addEventListener('click', closeAccount);
+  $('#shareButton').addEventListener('click', openShare);
+  $('#closeShare').addEventListener('click', closeShare);
+  $('#createShare').addEventListener('click', () => updateShare('share'));
+  $('#stopShare').addEventListener('click', () => updateShare('unshare'));
+  $('#copyShareUrl').addEventListener('click', async () => {
+    if (await copyText($('#shareUrl').value)) showToast('Link copied.');
+  });
+  $('#exportMarkdown').addEventListener('click', exportMarkdown);
+  $('#exportPdf').addEventListener('click', exportPdf);
+  $('#shareModal').addEventListener('click', event => {
+    if (event.target === $('#shareModal')) closeShare();
+  });
   $('#logoutButton').addEventListener('click', logout);
   $('#authForm').addEventListener('submit', submitAuth);
 
@@ -1468,6 +1432,7 @@
 
   document.addEventListener('keydown', event => {
     if (event.key === 'Escape') {
+      closeShare();
       closeAccount();
       $('#historyPanel').classList.remove('open');
       $('#historyPanel').setAttribute('aria-hidden', 'true');
