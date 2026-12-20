@@ -2801,3 +2801,115 @@ svg {
 .message.user .message-content:empty {
   display: none;
 }
+
+/* ---------- Web search ---------- */
+
+.voice-button.active {
+  background: var(--primary);
+  color: var(--on-primary);
+}
+
+.message-status {
+  margin-right: var(--space-xxs);
+  color: var(--steel);
+  font-size: var(--text-label);
+}
+
+.citation {
+  display: inline-grid;
+  place-items: center;
+  min-width: var(--space-md);
+  height: var(--space-md);
+  margin: 0 1px;
+  padding: 0 var(--rounded-xs);
+  border-radius: var(--rounded-full);
+  background: var(--soft-cloud-strong);
+  color: var(--ink);
+  font-size: var(--text-caption);
+  font-weight: 600;
+  line-height: 1;
+  text-decoration: none;
+  vertical-align: text-top;
+}
+
+.citation:hover {
+  background: var(--primary);
+  color: var(--on-primary);
+}
+
+.message-sources {
+  margin-top: var(--space-md);
+}
+
+/* One row of source cards that scrolls sideways */
+.source-list {
+  display: flex;
+  gap: var(--space-xxs);
+  overflow-x: auto;
+  padding-bottom: var(--space-xxs);
+  scroll-snap-type: x proximity;
+  scrollbar-width: thin;
+}
+
+.source-list .source-chip {
+  flex: none;
+  width: calc(var(--space-section) * 2.5);
+  scroll-snap-align: start;
+}
+
+.message-sources-heading {
+  margin-bottom: var(--space-xxs);
+  color: var(--steel);
+  font-size: var(--text-caption);
+  font-weight: 500;
+}
+
+.source-chip {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xxs);
+  max-width: min(100%, calc(var(--space-section) * 3));
+  padding: var(--space-xxs) var(--space-sm) var(--space-xxs) var(--space-xxs);
+  border: 1px solid var(--hairline);
+  border-radius: var(--rounded-sm);
+  background: var(--canvas);
+  color: var(--ink);
+  text-decoration: none;
+  transition: background-color 0.15s;
+}
+
+.source-chip:hover {
+  background: var(--soft-cloud);
+}
+
+.source-number {
+  width: var(--space-xl);
+  height: var(--space-xl);
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: var(--rounded-full);
+  background: var(--soft-cloud);
+  font-size: var(--text-caption);
+  font-weight: 600;
+}
+
+.source-text {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  line-height: 1.3;
+}
+
+.source-title {
+  overflow: hidden;
+  font-size: var(--text-caption);
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.source-domain {
+  color: var(--steel);
+  font-size: var(--text-caption);
+}

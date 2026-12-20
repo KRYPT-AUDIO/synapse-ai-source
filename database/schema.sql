@@ -18,6 +18,18 @@ CREATE TABLE `conversations` (
   CONSTRAINT `fk_conversation_user` FOREIGN KEY (`user_id`) REFERENCES `users` (`id`) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+-- Table: message_sources (migration 2026-12-20)
+CREATE TABLE `message_sources` (
+  `id` bigint(20) unsigned NOT NULL AUTO_INCREMENT,
+  `message_id` bigint(20) unsigned NOT NULL,
+  `position` tinyint(3) unsigned NOT NULL,
+  `title` varchar(300) NOT NULL,
+  `url` varchar(2000) NOT NULL,
+  PRIMARY KEY (`id`),
+  KEY `idx_sources_message` (`message_id`, `position`),
+  CONSTRAINT `fk_sources_message` FOREIGN KEY (`message_id`) REFERENCES `messages` (`id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 -- Table: attachments (migration 2026-12-20)
 CREATE TABLE `attachments` (
   `id` char(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,

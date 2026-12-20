@@ -270,7 +270,7 @@
     }
   }
 
-  function appendMessage(role, text, pending = false, attachments = []) {
+  function appendMessage(role, text, pending = false, attachments = [], sources = []) {
     welcome.hidden = true;
 
     const element = document.createElement('article');
@@ -303,10 +303,12 @@
         </div>
         ${attachments.length ? `<div class="message-files">${attachments.map(renderAttachment).join('')}</div>` : ''}
         <div class="message-content"></div>
+        <div class="message-sources" hidden></div>
         <div class="message-actions"></div>
       </div>`;
 
     element.dataset.role = role;
+    element.sources = sources;
     setMessageText(element, text, pending);
 
     const timerButton = element.querySelector('.message-time');
@@ -333,12 +335,69 @@
     element.rawText = text;
 
     if (pending && !text) {
-      content.innerHTML = '<span class="typing"><i></i><i></i><i></i></span>';
+      const status = element.statusText ? `<span class="message-status">${esc(element.statusText)}</span>` : '';
+      content.innerHTML = `${status}<span class="typing"><i></i><i></i><i></i></span>`;
     } else if (element.dataset.role === 'assistant') {
       content.innerHTML = renderMarkdown(text);
+      linkCitations(content, element.sources || []);
     } else {
       content.innerHTML = renderPlain(text);
     }
+
+    renderSources(element);
+  }
+
+  /* ---------- Web sources ---------- */
+
+  // Turn "[2]" in a reply into a link to source 2 (never inside code).
+  function linkCitations(container, sources) {
+    if (!sources.length) return;
+    const byNumber = new Map(sources.map(source => [String(source.n), source]));
+    const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT, {
+      acceptNode: node => (node.parentElement.closest('pre, code, a') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT)
+    });
+    const nodes = [];
+    while (walker.nextNode()) {
+      if (/\[\d{1,2}\]/.test(walker.currentNode.nodeValue)) nodes.push(walker.currentNode);
+    }
+
+    nodes.forEach(node => {
+      const fragment = document.createDocumentFragment();
+      node.nodeValue.split(/(\[\d{1,2}\])/).forEach(part => {
+        const source = byNumber.get(part.slice(1, -1));
+        if (/^\[\d{1,2}\]$/.test(part) && source) {
+          const link = document.createElement('a');
+          link.className = 'citation';
+          link.href = source.url;
+          link.target = '_blank';
+          link.rel = 'noopener noreferrer';
+          link.title = `${source.title} (${source.domain})`;
+          link.textContent = source.n;
+          fragment.append(link);
+        } else if (part) {
+          fragment.append(part);
+        }
+      });
+      node.replaceWith(fragment);
+    });
+  }
+
+  function renderSources(element) {
+    const box = element.querySelector('.message-sources');
+    const sources = element.sources || [];
+    if (!box) return;
+
+    box.hidden = !sources.length;
+    if (!sources.length) {
+      box.innerHTML = '';
+      return;
+    }
+
+    box.innerHTML = `<div class="message-sources-heading">Sources</div><div class="source-list">` + sources.map(source => `
+      <a class="source-chip" href="${esc(source.url)}" target="_blank" rel="noopener noreferrer" title="${esc(source.title)}">
+        <span class="source-number">${esc(source.n)}</span>
+        <span class="source-text"><span class="source-title">${esc(source.title)}</span><span class="source-domain">${esc(source.domain)}</span></span>
+      </a>`).join('') + '</div>';
   }
 
   const icons = {
@@ -426,7 +485,7 @@
     holder.innerHTML = renderMarkdown(markdown);
     holder.querySelectorAll('.code-block').forEach(block => block.replaceWith(' Code block. '));
     holder.querySelectorAll('li').forEach(item => item.append('. '));
-    return holder.textContent.replace(/\s+/g, ' ').trim();
+    return holder.textContent.replace(/\[\d{1,2}\]/g, '').replace(/\s+/g, ' ').trim();
   }
 
   function stopSpeech() {
@@ -622,8 +681,8 @@
 
     items.forEach(item => {
       if (!['user', 'assistant'].includes(item.role)) return;
-      turns.push({ role: item.role, content: item.content, attachments: item.attachments || [] });
-      appendMessage(item.role, item.content, false, item.attachments || []);
+      turns.push({ role: item.role, content: item.content, attachments: item.attachments || [], sources: item.sources || [] });
+      appendMessage(item.role, item.content, false, item.attachments || [], item.sources || []);
     });
   }
 
@@ -991,7 +1050,7 @@
    *   regenerate: answer the latest user message again
    *   edit:       replace the latest user message, then answer it
    */
-  async function generate({ action = 'send', message = '', attachments = [] }) {
+  async function generate({ action = 'send', message = '', attachments = [], webSearch = false }) {
     if (busy) return;
 
     const value = message.trim();
@@ -1066,9 +1125,16 @@
           conversation_id: conversationId,
           preferences: settings,
           mode: modelMode(),
-          attachment_ids: action === 'send' ? attachments.map(file => file.id) : []
+          attachment_ids: action === 'send' ? attachments.map(file => file.id) : [],
+          web_search: action === 'send' && webSearch
         }, controller.signal, event => {
-          if (event.type === 'delta') {
+          if (event.type === 'status') {
+            pending.statusText = event.text;
+            if (!reply) setMessageText(pending, '', true);
+          } else if (event.type === 'sources') {
+            pending.sources = event.sources || [];
+            if (!reply) setMessageText(pending, '', true);
+          } else if (event.type === 'delta') {
             reply += event.text;
             if (!frame) frame = requestAnimationFrame(paint);
           } else if (event.type === 'done') {
@@ -1101,13 +1167,14 @@
         showToast('Reply stopped.');
       } else {
         pending.classList.remove('pending');
+        if (finalData) pending.sources = finalData.sources || pending.sources || [];
         setMessageText(pending, reply);
         if (finalData) {
           applyStats(pending, finalData);
           applyModelLabel(pending, finalData);
         }
         if (stopped) pending.classList.add('stopped');
-        turns.push({ role: 'assistant', content: reply });
+        turns.push({ role: 'assistant', content: reply, sources: pending.sources || [] });
       }
 
       cacheConversation({
@@ -1154,12 +1221,34 @@
       renderTray();
     }
     updateControls();
+    const searchThisMessage = webSearchOn;
+    setWebSearch(false);
     generate({
       action: 'send',
+      webSearch: searchThisMessage,
       message: value,
       attachments: files.map(({ id, kind, name, size, mime }) => ({ id, kind, name, size, mime }))
     });
   }
+
+  /* ---------- Web search toggle ---------- */
+
+  // Forces a web search for the next message. (Questions about current things
+  // such as news, weather or prices are searched automatically anyway.)
+  let webSearchOn = false;
+  const webButton = $('#webSearchButton');
+
+  function setWebSearch(on) {
+    webSearchOn = on;
+    webButton.classList.toggle('active', on);
+    webButton.setAttribute('aria-pressed', String(on));
+    webButton.title = on ? 'Web search on for this message' : 'Search the web';
+  }
+
+  webButton.addEventListener('click', () => {
+    setWebSearch(!webSearchOn);
+    prompt.focus();
+  });
 
   /* ---------- Attachments ---------- */
 
