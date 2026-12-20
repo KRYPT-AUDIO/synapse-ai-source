@@ -168,3 +168,12 @@ Project ownership: Synapse Labs UK Ltd
 Application: Synapse AI
 Staging: test.trysynapse.co.uk
 Production: chat.trysynapse.co.uk
+Model Routing and Provider Setup
+
+Replies are chosen by api/lib/llm.php, which reads /etc/synapse-ai/provider-config/providers.ini through api/providers/config.php.
+
+* Providers are tried in the order given by priority in the [routing] section. A provider that rate-limits, rejects its key, times out or fails before any text arrives is skipped, and the next one answers. The local Ollama model is the last resort.
+* Each provider section, for example [provider_groq], needs enabled = true and its key as api_key = .... The key_env setting holds only the name of an environment variable, never a key.
+* free_only = true keeps OpenRouter on its :free models.
+* The composer offers Auto, Fast and Smart. Default models for each are in llm_default_models(). They can be overridden per provider with fast_models, auto_models or smart_models (comma-separated model IDs).
+* After the first reply, a fast cloud model writes a short conversation title.

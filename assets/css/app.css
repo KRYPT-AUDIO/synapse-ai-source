@@ -1060,6 +1060,10 @@ svg {
   border-top: 1px solid var(--hairline);
 }
 
+.message-stats-row[hidden] {
+  display: none;
+}
+
 .message-stats-row span {
   color: var(--charcoal);
 }
@@ -1136,6 +1140,67 @@ svg {
 
 .sparkle {
   color: var(--ink);
+}
+
+/* Model picker: a category-chip pill wrapping a native select */
+.mode-picker {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-xxs);
+  height: var(--control-sm);
+  padding: 0 var(--space-sm);
+  border-radius: var(--rounded-full);
+  background: var(--soft-cloud);
+  color: var(--ink);
+  font-size: var(--text-caption);
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 0.15s;
+}
+
+.mode-picker:hover {
+  background: var(--soft-cloud-strong);
+}
+
+.mode-picker:focus-within {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.mode-picker select {
+  appearance: none;
+  -webkit-appearance: none;
+  padding: 0 var(--space-md) 0 0;
+  border: 0;
+  outline: 0;
+  background-color: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  /* Small chevron drawn from two gradients, so no icon file is needed. */
+  background-image:
+    linear-gradient(45deg, transparent 50%, currentColor 50%),
+    linear-gradient(135deg, currentColor 50%, transparent 50%);
+  background-position: right var(--rounded-xs) center, right 0 center;
+  background-size: var(--rounded-xs) var(--rounded-xs), var(--rounded-xs) var(--rounded-xs);
+  background-repeat: no-repeat;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+.message-model {
+  color: var(--steel);
+  font-size: var(--text-caption);
+  font-weight: 500;
+  letter-spacing: 0;
 }
 
 .composer-controls {

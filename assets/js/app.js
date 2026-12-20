@@ -319,6 +319,18 @@
 
   let settings = { ...defaultSettings };
 
+  // Auto, Fast or Smart: remembered on this device.
+  const modeSelect = $('#modelMode');
+  const savedMode = localStorage.getItem('synapse_model_mode');
+  if (modeSelect && ['auto', 'fast', 'smart'].includes(savedMode)) modeSelect.value = savedMode;
+  modeSelect?.addEventListener('change', () => {
+    localStorage.setItem('synapse_model_mode', modeSelect.value);
+  });
+
+  function modelMode() {
+    return modeSelect ? modeSelect.value : 'auto';
+  }
+
   function applyTheme(theme, persist = true) {
     const light = theme === 'light';
     document.body.classList.toggle('light', light);
@@ -485,11 +497,13 @@
         <div class="message-meta">
           <div class="message-label">
             ${label}
+            ${role === 'assistant' ? '<span class="message-model" hidden></span>' : ''}
             ${role === 'assistant' ? '<button type="button" class="message-time" aria-label="Show response performance" aria-expanded="false" hidden>--</button>' : ''}
           </div>
           ${role === 'assistant' ? `
             <div class="message-stats" hidden>
               <div class="message-stats-heading">Performance details</div>
+              <div class="message-stats-row"><span>Model</span><strong data-stat="model">--</strong></div>
               <div class="message-stats-row"><span>Total request</span><strong data-stat="total">--</strong></div>
               <div class="message-stats-row"><span>Model loading</span><strong data-stat="load">--</strong></div>
               <div class="message-stats-row"><span>Prompt processing</span><strong data-stat="prompt">--</strong></div>
@@ -980,20 +994,35 @@
 
     if (!panel) return;
 
+    // Cloud providers report tokens only; the local model also reports timings.
+    // A row with nothing to show is hidden rather than showing zero.
+    const ms = value => (Number(value) > 0 ? `${Number(value).toFixed(2)} ms` : null);
+    const count = value => (Number(value) > 0 ? Number(value).toLocaleString() : null);
     const values = {
+      model: data.model ? (data.provider ? `${data.model} · ${data.provider}` : data.model) : null,
       total: `${(generationTime / 1000).toFixed(2)}s`,
-      load: `${Number(stats.load_ms || 0).toFixed(2)} ms`,
-      prompt: `${Number(stats.prompt_eval_ms || 0).toFixed(2)} ms`,
-      generation: `${Number(stats.generation_ms || 0).toFixed(2)} ms`,
-      input: Number(stats.prompt_tokens || 0).toLocaleString(),
-      output: Number(stats.generated_tokens || 0).toLocaleString(),
-      speed: `${Number(stats.tokens_per_second || 0).toFixed(2)} tokens/s`
+      load: ms(stats.load_ms),
+      prompt: ms(stats.prompt_eval_ms),
+      generation: ms(stats.generation_ms),
+      input: count(stats.prompt_tokens),
+      output: count(stats.generated_tokens),
+      speed: Number(stats.tokens_per_second) > 0 ? `${Number(stats.tokens_per_second).toFixed(2)} tokens/s` : null
     };
 
     Object.entries(values).forEach(([key, value]) => {
       const field = panel.querySelector(`[data-stat="${key}"]`);
-      if (field) field.textContent = value;
+      if (!field) return;
+      field.textContent = value ?? '--';
+      field.parentElement.hidden = value === null;
     });
+  }
+
+  function applyModelLabel(element, data) {
+    const label = element.querySelector('.message-model');
+    if (!label || !data.model) return;
+    label.textContent = data.model;
+    label.title = data.provider ? `Answered by ${data.model} via ${data.provider}` : data.model;
+    label.hidden = false;
   }
 
   /* Read the chat endpoint's newline-delimited JSON stream, calling onEvent for
@@ -1123,13 +1152,18 @@
           action,
           message: value,
           conversation_id: conversationId,
-          preferences: settings
+          preferences: settings,
+          mode: modelMode()
         }, controller.signal, event => {
           if (event.type === 'delta') {
             reply += event.text;
             if (!frame) frame = requestAnimationFrame(paint);
           } else if (event.type === 'done') {
             finalData = event;
+          } else if (event.type === 'title') {
+            // A model-written title arrives just after the reply.
+            const entry = conversations.find(c => c.id === conversationId);
+            if (entry) entry.title = event.title;
           } else if (event.type === 'error') {
             throw new Error(event.error || 'The reply could not be completed.');
           }
@@ -1155,7 +1189,10 @@
       } else {
         pending.classList.remove('pending');
         setMessageText(pending, reply);
-        if (finalData) applyStats(pending, finalData);
+        if (finalData) {
+          applyStats(pending, finalData);
+          applyModelLabel(pending, finalData);
+        }
         if (stopped) pending.classList.add('stopped');
         turns.push({ role: 'assistant', content: reply });
       }

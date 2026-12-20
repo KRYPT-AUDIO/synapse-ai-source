@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 require __DIR__ . '/bootstrap.php';
+require __DIR__ . '/lib/llm.php';
 
 api_require_post();
 
@@ -105,7 +106,8 @@ try {
     }
 
     // Retrieve the latest turns. All messages remain stored in MySQL.
-    $limit = max(2, min(8, (int)$config['max_history_messages']));
+    // Cloud models get the last 24 turns; the router trims this for the local model.
+    $limit = max(2, min(40, (int)$config['max_history_messages']));
     $stmt = $pdo->prepare(
         'SELECT role, content
          FROM messages
@@ -328,49 +330,8 @@ MEMORY RECORDS (JSON):
         ];
     }
 
-    // Adapt output length to the user's request.
-    $isGreeting = preg_match(
-        '/^(hi|hello|hey|hiya|good morning|good afternoon|good evening|how are you)[.!?\\s]*$/iu',
-        $message
-    );
-
-    $requestsDetail = preg_match(
-        '/\\b(in detail|step by step|comprehensive|thorough|full explanation|deep dive|explain fully)\\b/i',
-        $message
-    );
-
-    $maxOutputTokens = $isGreeting ? 48 : ($requestsDetail ? 220 : 100);
-
-    if (!$isGreeting && !$requestsDetail) {
-        if ($preferences['response_length'] === 'concise') {
-            $maxOutputTokens = 75;
-        } elseif ($preferences['response_length'] === 'detailed') {
-            $maxOutputTokens = 160;
-        }
-    }
-
-    // Send the assembled conversation to the local Ollama model.
-    $payload = [
-        'model' => 'qwen3.5:0.8b',
-        'messages' => $messages,
-        'think' => false,
-        'stream' => $stream,
-        'keep_alive' => '10m',
-        'options' => [
-        'num_thread' => 2,
-            'num_predict' => $maxOutputTokens,
-            'temperature' => 0.6,
-        ],
-    ];
-
-    $jsonPayload = json_encode(
-        $payload,
-        JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES
-    );
-
-    if ($jsonPayload === false) {
-        api_respond(500, ['error' => 'The message could not be prepared.']);
-    }
+    // Auto picks a strong general model; Fast a small quick one; Smart the largest available.
+    $mode = in_array($data['mode'] ?? 'auto', LLM_MODES, true) ? $data['mode'] : 'auto';
 
     // Nothing below writes to the session, so release its lock. Otherwise every
     // other request from this browser would wait until the reply finished.
@@ -382,13 +343,23 @@ MEMORY RECORDS (JSON):
     }
 
     $generationStartedAt = microtime(true);
-    $result = ollama_chat($jsonPayload, (int)$config['timeout'], $stream);
+    $result = llm_generate(
+        $messages,
+        [
+            'mode' => $mode,
+            'max_tokens' => $mode === 'smart' ? 8192 : 4096,
+            'temperature' => 0.7,
+        ],
+        $stream ? static function (string $piece): void {
+            stream_event(['type' => 'delta', 'text' => $piece]);
+        } : null
+    );
     $generationTimeMs = (int) round((microtime(true) - $generationStartedAt) * 1000);
 
     $answer = trim($result['text']);
 
     if ($result['error'] !== null || $answer === '') {
-        $error = $result['error'] ?? 'The local Synapse model returned an empty response.';
+        $error = $result['error'] ?? 'The model returned an empty response.';
 
         // A stopped reply keeps whatever had arrived; an empty one saves nothing.
         if (!($result['aborted'] && $answer !== '')) {
@@ -400,19 +371,6 @@ MEMORY RECORDS (JSON):
             api_respond(502, ['error' => $error, 'conversation_id' => $conversationId]);
         }
     }
-
-    // Extract Ollama performance statistics (durations are nanoseconds).
-    $final = $result['final'];
-    $ollamaStats = [
-        'load_ms' => round(($final['load_duration'] ?? 0) / 1000000, 2),
-        'prompt_eval_ms' => round(($final['prompt_eval_duration'] ?? 0) / 1000000, 2),
-        'generation_ms' => round(($final['eval_duration'] ?? 0) / 1000000, 2),
-        'prompt_tokens' => (int)($final['prompt_eval_count'] ?? 0),
-        'generated_tokens' => (int)($final['eval_count'] ?? 0),
-        'tokens_per_second' => !empty($final['eval_duration'])
-            ? round(($final['eval_count'] ?? 0) / ($final['eval_duration'] / 1000000000), 2)
-            : 0,
-    ];
 
     // Save the assistant response.
     $stmt = $pdo->prepare(
@@ -432,15 +390,54 @@ MEMORY RECORDS (JSON):
         'conversation_id' => $conversationId,
         'stopped' => $result['aborted'],
         'generation_time_ms' => $generationTimeMs,
-        'ollama_stats' => $ollamaStats,
+        'provider' => $result['provider_label'],
+        'model' => $result['model_label'],
+        'tier' => $mode,
+        'ollama_stats' => $result['stats'],
     ];
 
     if ($stream) {
         stream_event(['type' => 'done'] + $response);
+    }
+
+    // After the first exchange, replace the cut-off first message with a real title.
+    $title = null;
+    if (!$result['aborted']) try {
+        $stmt = $pdo->prepare(
+            'SELECT c.title,
+                    (SELECT COUNT(*) FROM messages m WHERE m.conversation_id = c.id AND m.role = "user") AS user_turns,
+                    (SELECT m.content FROM messages m WHERE m.conversation_id = c.id AND m.role = "user" ORDER BY m.id ASC LIMIT 1) AS first_message
+             FROM conversations c WHERE c.id = ?'
+        );
+        $stmt->execute([$conversationId]);
+        $row = $stmt->fetch();
+
+        $automaticTitle = $row
+            ? mb_substr(preg_replace('/\s+/', ' ', (string)$row['first_message']), 0, 65)
+            : null;
+
+        if ($row && (int)$row['user_turns'] === 1 && $row['title'] === $automaticTitle) {
+            $title = llm_conversation_title((string)$row['first_message'], $answer);
+
+            if ($title !== null) {
+                $stmt = $pdo->prepare('UPDATE conversations SET title = ? WHERE id = ? AND title = ?');
+                $stmt->execute([$title, $conversationId, $automaticTitle]);
+            }
+        }
+    } catch (Throwable $titleError) {
+        // The reply is already saved and sent; a missing title is not worth an error.
+        error_log('Synapse title error: ' . $titleError->getMessage());
+        $title = null;
+    }
+
+    if ($stream) {
+        if ($title !== null) {
+            stream_event(['type' => 'title', 'title' => $title]);
+        }
         exit;
     }
 
-    api_respond(200, $response);
+    api_respond(200, $response + ['title' => $title]);
 
 } catch (Throwable $e) {
     error_log('Synapse chat error: ' . $e->getMessage());
@@ -480,107 +477,3 @@ function stream_event(array $event): void {
     flush();
 }
 
-/**
- * Call Ollama's chat endpoint. When $stream is true each piece of text is sent
- * to the browser as it arrives, and generation stops if the browser goes away.
- *
- * @return array{text: string, final: array, error: ?string, aborted: bool}
- */
-function ollama_chat(string $jsonPayload, int $timeout, bool $stream): array {
-    $text = '';
-    $final = [];
-    $aborted = false;
-    $buffer = '';
-
-    $ch = curl_init('http://127.0.0.1:11434/api/chat');
-
-    $options = [
-        CURLOPT_POST => true,
-        CURLOPT_POSTFIELDS => $jsonPayload,
-        CURLOPT_HTTPHEADER => [
-            'Content-Type: application/json',
-            'Accept: application/json',
-        ],
-        CURLOPT_CONNECTTIMEOUT => 5,
-        CURLOPT_TIMEOUT => max(60, $timeout),
-        CURLOPT_FOLLOWLOCATION => false,
-    ];
-
-    if ($stream) {
-        // Ollama sends one JSON object per line.
-        $options[CURLOPT_WRITEFUNCTION] = function ($ch, string $chunk) use (&$text, &$final, &$aborted, &$buffer): int {
-            if (connection_aborted()) {
-                $aborted = true;
-                return 0; // Tells cURL to stop, which stops generation.
-            }
-
-            $buffer .= $chunk;
-
-            while (($newline = strpos($buffer, "\n")) !== false) {
-                $line = trim(substr($buffer, 0, $newline));
-                $buffer = substr($buffer, $newline + 1);
-
-                if ($line === '') {
-                    continue;
-                }
-
-                $event = json_decode($line, true);
-                if (!is_array($event)) {
-                    continue;
-                }
-
-                $piece = (string)($event['message']['content'] ?? '');
-                if ($piece !== '') {
-                    // Drop leading whitespace so the reply does not start with a blank line.
-                    if ($text === '') {
-                        $piece = ltrim($piece);
-                    }
-                    if ($piece !== '') {
-                        $text .= $piece;
-                        stream_event(['type' => 'delta', 'text' => $piece]);
-                    }
-                }
-
-                if (!empty($event['done'])) {
-                    $final = $event;
-                }
-            }
-
-            return strlen($chunk);
-        };
-    } else {
-        $options[CURLOPT_RETURNTRANSFER] = true;
-    }
-
-    curl_setopt_array($ch, $options);
-    $body = curl_exec($ch);
-    $curlError = curl_error($ch);
-    $status = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
-    curl_close($ch);
-
-    if ($aborted) {
-        return ['text' => $text, 'final' => $final, 'error' => 'The reply was stopped.', 'aborted' => true];
-    }
-
-    if ($body === false) {
-        error_log('Synapse Ollama connection error: ' . ($curlError ?: 'unknown cURL error'));
-        return ['text' => $text, 'final' => $final, 'error' => 'Could not reach the local Synapse model. Please try again.', 'aborted' => false];
-    }
-
-    if ($status < 200 || $status >= 300) {
-        error_log('Synapse Ollama returned HTTP ' . $status . ($stream ? '' : ': ' . mb_substr((string)$body, 0, 1000)));
-        return ['text' => '', 'final' => [], 'error' => 'The local Synapse model returned an error (HTTP ' . $status . ').', 'aborted' => false];
-    }
-
-    if (!$stream) {
-        $decoded = json_decode((string)$body, true);
-        $final = is_array($decoded) ? $decoded : [];
-        $text = (string)($final['message']['content'] ?? '');
-    }
-
-    if (trim($text) === '') {
-        error_log('Synapse Ollama response did not contain message.content.');
-    }
-
-    return ['text' => $text, 'final' => $final, 'error' => null, 'aborted' => false];
-}
