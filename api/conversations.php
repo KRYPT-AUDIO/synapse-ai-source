@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 require __DIR__ . '/bootstrap.php';
+require __DIR__ . '/lib/attachments.php';
 api_require_post();
 
 try {
@@ -70,6 +71,12 @@ try {
         $stmt->execute([$id]);
         $messages = $stmt->fetchAll();
 
+        $files = attachments_for_messages($pdo, array_column($messages, 'id'));
+        foreach ($messages as &$message) {
+            $message['attachments'] = array_map('attachment_public', $files[(int)$message['id']] ?? []);
+        }
+        unset($message);
+
         api_respond(200, [
             'ok' => true,
             'conversation' => $conversation,
@@ -122,6 +129,7 @@ try {
     }
 
     if ($action === 'delete') {
+        attachments_delete_files($pdo, $id);
         $stmt = $pdo->prepare(
             'DELETE FROM conversations WHERE id = ?'
         );

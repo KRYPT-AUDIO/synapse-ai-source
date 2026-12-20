@@ -99,8 +99,15 @@ declare(strict_types=1);
 
     <footer class="composer-wrap">
       <div class="composer" id="composer">
+        <div class="attachment-tray" id="attachmentTray" hidden></div>
         <textarea id="prompt" rows="1" maxlength="12000" placeholder="Message Synapse..." aria-label="Message Synapse AI"></textarea>
         <div class="composer-bottom">
+          <div class="composer-tools">
+          <button type="button" class="voice-button" id="attachButton" aria-label="Attach files" title="Attach images, PDFs or text files">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m21 11-8.5 8.5a5.5 5.5 0 0 1-7.8-7.8L13.2 3.2a3.7 3.7 0 0 1 5.2 5.2l-8.5 8.5a1.8 1.8 0 0 1-2.6-2.6L15 6.6"/></svg>
+          </button>
+          <input type="file" id="fileInput" multiple hidden
+            accept="image/png,image/jpeg,image/webp,image/gif,application/pdf,.txt,.md,.markdown,.csv,.tsv,.json,.xml,.html,.htm,.css,.js,.mjs,.ts,.tsx,.jsx,.py,.php,.java,.kt,.c,.h,.cpp,.hpp,.cs,.go,.rs,.rb,.swift,.sh,.bash,.sql,.yaml,.yml,.toml,.ini,.log,.r,.lua,.pl,.scala,.vue,.svelte">
           <label class="mode-picker" title="Choose how Synapse answers">
             <span class="sparkle" aria-hidden="true">✧</span>
             <span class="visually-hidden">Model</span>
@@ -110,6 +117,7 @@ declare(strict_types=1);
               <option value="smart">Smart</option>
             </select>
           </label>
+          </div>
           <div class="composer-controls">
             <span class="char-count" id="charCount">0 / 12000</span>
             <button type="button" class="voice-button" id="voiceButton" aria-label="Speak your message" title="Speak your message" hidden>

@@ -177,3 +177,13 @@ Replies are chosen by api/lib/llm.php, which reads /etc/synapse-ai/provider-conf
 * free_only = true keeps OpenRouter on its :free models.
 * The composer offers Auto, Fast and Smart. Default models for each are in llm_default_models(). They can be overridden per provider with fast_models, auto_models or smart_models (comma-separated model IDs).
 * After the first reply, a fast cloud model writes a short conversation title.
+
+File Attachments
+
+Images, PDFs and text or code files can be attached to messages (paperclip, drag and drop, or paste).
+
+* Files are stored outside the web root in /var/lib/synapse-ai/uploads (owned by www-data, mode 0750) and listed in the attachments table. They are only served to the owner of their conversation, through api/uploads.php.
+* Images are re-encoded on upload, which removes metadata such as location, and scaled to at most 2048 px. PDF text is extracted with pdftotext (package poppler-utils), up to 100 pages.
+* Limits: images 10 MB, PDFs 20 MB, text files 2 MB, 6 files per message, 10 unsent uploads per person. Unsent uploads are deleted after a day.
+* Messages with images are answered by models that can read images (Llama 4 on Groq, free vision models on OpenRouter, or the local model). Document text is included in the conversation, up to about 120,000 characters.
+* Shared links list file names but never expose the files.

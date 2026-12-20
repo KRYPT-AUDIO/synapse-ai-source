@@ -2650,3 +2650,152 @@ svg {
     white-space: pre-wrap;
   }
 }
+
+/* ---------- Attachments ---------- */
+
+.composer-tools {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xxs);
+  min-width: 0;
+}
+
+.attachment-tray {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-xxs);
+  margin-bottom: var(--space-xxs);
+}
+
+.attachment-chip {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--space-xxs);
+  max-width: calc(var(--space-section) * 3);
+  height: var(--space-section-sm);
+  padding: var(--space-xxs) var(--space-xxl) var(--space-xxs) var(--space-xxs);
+  border: 1px solid var(--hairline);
+  border-radius: var(--rounded-sm);
+  background: var(--canvas);
+  font-size: var(--text-caption);
+}
+
+.attachment-chip.error {
+  border-color: var(--danger);
+}
+
+.attachment-thumb {
+  width: var(--control-sm);
+  height: var(--control-sm);
+  flex: none;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  border-radius: var(--rounded-xs);
+  background: var(--soft-cloud);
+  color: var(--graphite);
+  font-size: var(--text-caption);
+  font-weight: 600;
+}
+
+.attachment-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.attachment-text {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  line-height: 1.25;
+}
+
+.attachment-name {
+  overflow: hidden;
+  color: var(--ink);
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.attachment-meta {
+  color: var(--steel);
+}
+
+.attachment-chip.error .attachment-meta {
+  color: var(--danger);
+}
+
+.attachment-remove {
+  position: absolute;
+  top: 50%;
+  right: var(--space-xxs);
+  width: var(--space-xl);
+  height: var(--space-xl);
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: var(--rounded-full);
+  background: transparent;
+  color: var(--steel);
+  font-size: var(--text-body-md);
+  line-height: 1;
+  cursor: pointer;
+  transform: translateY(-50%);
+}
+
+.attachment-remove:hover {
+  background: var(--soft-cloud);
+  color: var(--ink);
+}
+
+.composer.dragging {
+  outline: 2px dashed var(--steel);
+  outline-offset: 4px;
+}
+
+/* Files shown in a sent message */
+.message-files {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-xxs);
+  margin-bottom: var(--space-xxs);
+}
+
+.message-image {
+  display: block;
+  max-width: min(100%, calc(var(--space-section) * 4));
+  max-height: calc(var(--space-section) * 3);
+  border: 1px solid var(--hairline);
+  border-radius: var(--rounded-sm);
+  object-fit: contain;
+  background: var(--soft-cloud);
+}
+
+.file-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-xxs);
+  max-width: 100%;
+  height: var(--control-sm);
+  padding: 0 var(--space-sm);
+  border: 1px solid var(--hairline);
+  border-radius: var(--rounded-sm);
+  background: var(--canvas);
+  color: var(--ink);
+  font-size: var(--text-caption);
+  font-weight: 500;
+  text-decoration: none;
+}
+
+.file-chip-kind {
+  color: var(--steel);
+  font-weight: 500;
+}
+
+.message.user .message-content:empty {
+  display: none;
+}
