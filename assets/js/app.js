@@ -107,12 +107,21 @@
 
   let settings = { ...defaultSettings };
 
-  // Auto, Fast or Smart: remembered on this device.
+  // Auto, Fast, Smart or a named model: remembered on this device.
   const modeSelect = $('#modelMode');
   const savedMode = localStorage.getItem('synapse_model_mode');
-  if (modeSelect && ['auto', 'fast', 'smart'].includes(savedMode)) modeSelect.value = savedMode;
+  if (modeSelect && [...modeSelect.options].some(option => option.value === savedMode)) modeSelect.value = savedMode;
+
+  function showActiveModel() {
+    const option = modeSelect?.selectedOptions[0];
+    const label = $('#activeModel');
+    if (option && label) label.textContent = option.dataset.name || option.textContent;
+  }
+
+  showActiveModel();
   modeSelect?.addEventListener('change', () => {
     localStorage.setItem('synapse_model_mode', modeSelect.value);
+    showActiveModel();
   });
 
   function modelMode() {

@@ -1174,6 +1174,10 @@ svg {
 .mode-picker select {
   appearance: none;
   -webkit-appearance: none;
+  /* As wide as the chosen name, but never crowding the send button on phones. */
+  field-sizing: content;
+  max-width: 34vw;
+  text-overflow: ellipsis;
   padding: 0 var(--space-md) 0 0;
   border: 0;
   outline: 0;

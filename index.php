@@ -1,5 +1,8 @@
 <?php
 declare(strict_types=1);
+
+require __DIR__ . '/api/lib/llm.php';
+$localModels = llm_local_models();
 ?><!doctype html>
 <html lang="en">
 <head>
@@ -118,6 +121,13 @@ declare(strict_types=1);
               <option value="auto">Auto</option>
               <option value="fast">Fast</option>
               <option value="smart">Smart</option>
+<?php if ($localModels !== []): ?>
+              <optgroup label="Models on this server">
+<?php foreach ($localModels as $id => $model): ?>
+                <option value="local:<?= htmlspecialchars($id, ENT_QUOTES) ?>" data-name="<?= htmlspecialchars($model['label'], ENT_QUOTES) ?>"><?= htmlspecialchars($model['label'] . ' (' . $model['note'] . ')') ?></option>
+<?php endforeach; ?>
+              </optgroup>
+<?php endif; ?>
             </select>
           </label>
           </div>
@@ -355,9 +365,9 @@ declare(strict_types=1);
             <div class="settings-control-row">
               <div class="settings-control-copy">
                 <b>Active model</b>
-                <small>Local AI model running on the Synapse server.</small>
+                <small>Change it with the picker beside the message box.</small>
               </div>
-              <span class="settings-value">qwen3.5:0.8b</span>
+              <span class="settings-value" id="activeModel">Auto</span>
             </div>
             <div class="settings-control-row">
               <div class="settings-control-copy">
