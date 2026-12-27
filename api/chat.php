@@ -85,8 +85,13 @@ try {
     // Auto picks a strong general model; Fast a small quick one; Smart the largest available.
     // Smart has its own daily allowance; without one, the reply uses Auto and says so.
     $mode = (string)($data['mode'] ?? 'auto');
-    $mode = in_array($mode, LLM_MODES, true) ? $mode : 'auto';
     $notice = null;
+    if (!in_array($mode, LLM_MODES, true) && llm_local_choice($mode) === null) {
+        if (str_starts_with($mode, 'local:')) {
+            $notice = 'That model isn’t available any more, so Auto answered instead.';
+        }
+        $mode = 'auto';
+    }
     if ($mode === 'smart' && $usage['smart']['remaining'] === 0) {
         $mode = 'auto';
         $notice = $usage['smart']['limit'] === 0
@@ -475,6 +480,11 @@ MEMORY RECORDS (JSON):
 
     if ($sources !== []) {
         websearch_save_sources($pdo, $answerId, $sources);
+    }
+
+    $pickedModel = llm_local_choice($mode);
+    if ($pickedModel !== null && ($result['model'] ?? $pickedModel) !== $pickedModel) {
+        $notice = llm_model_label($pickedModel) . ' can’t read images, so ' . $result['model_label'] . ' answered instead.';
     }
 
     $stmt = $pdo->prepare(

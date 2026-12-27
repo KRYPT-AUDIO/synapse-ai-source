@@ -18,6 +18,18 @@ require_once dirname(__DIR__) . '/providers/config.php';
 
 const LLM_MODES = ['auto', 'fast', 'smart'];
 
+/**
+ * Local Ollama models people can pick by name in the chat. Only the ones that
+ * are installed (ollama pull <id>) are offered. The picker sends 'local:<id>'.
+ */
+const LLM_LOCAL_MODELS = [
+    'qwen3.5:0.8b' => ['label' => 'Qwen 3.5 0.8B', 'note' => 'fastest', 'vision' => true],
+    'qwen3.5:2b' => ['label' => 'Qwen 3.5 2B', 'note' => 'slower', 'vision' => true],
+    'qwen3.5:4b' => ['label' => 'Qwen 3.5 4B', 'note' => 'best, slowest', 'vision' => true],
+    'granite4:3b' => ['label' => 'Granite 4 3B', 'note' => 'slower, text only', 'vision' => false],
+    'gemma3:4b' => ['label' => 'Gemma 3 4B', 'note' => 'slow', 'vision' => true],
+];
+
 /** Most attempts per request, so a bad day at the providers can't stall a reply. */
 const LLM_MAX_ATTEMPTS = 5;
 
@@ -56,8 +68,8 @@ function llm_default_models(): array
         ],
         'ollama' => [
             'fast' => ['qwen3.5:0.8b'],
-            'auto' => ['qwen3.5:0.8b'],
-            'smart' => ['qwen3.5:0.8b'],
+            'auto' => ['qwen3.5:4b'],
+            'smart' => ['qwen3.5:4b'],
             'vision' => ['qwen3.5:0.8b'], // This local model can read images.
         ],
     ];
@@ -76,13 +88,16 @@ function llm_model_label(string $model): string
         'gpt-oss-120b' => 'GPT-OSS 120B',
         'moonshotai/kimi-k2-instruct' => 'Kimi K2',
         'qwen-3-235b-a22b-instruct-2507' => 'Qwen 3 235B',
-        'qwen3.5:0.8b' => 'Synapse Local',
         'meta-llama/llama-4-scout-17b-16e-instruct' => 'Llama 4 Scout',
         'meta-llama/llama-4-maverick-17b-128e-instruct' => 'Llama 4 Maverick',
     ];
 
     if (isset($labels[$model])) {
         return $labels[$model];
+    }
+
+    if (isset(LLM_LOCAL_MODELS[$model])) {
+        return LLM_LOCAL_MODELS[$model]['label'];
     }
 
     $name = preg_replace('/:free$/', '', basename($model));
@@ -99,6 +114,49 @@ function llm_provider_config(): array
     }
 
     return $config;
+}
+
+/* ---------- Local models that can be picked by name ---------- */
+
+/** The approved local models that are installed: [id => ['label', 'note', 'vision']]. */
+function llm_local_models(): array
+{
+    static $models = null;
+
+    if ($models !== null) {
+        return $models;
+    }
+
+    $ollama = llm_provider_config()['providers']['ollama'] ?? null;
+    if (!$ollama || !$ollama['enabled']) {
+        return $models = [];
+    }
+
+    $ch = curl_init($ollama['base_url'] . '/api/tags');
+    curl_setopt_array($ch, [
+        CURLOPT_RETURNTRANSFER => true,
+        CURLOPT_CONNECTTIMEOUT => 1,
+        CURLOPT_TIMEOUT => 2,
+    ]);
+    $body = curl_exec($ch);
+    $data = is_string($body) ? json_decode($body, true) : null;
+    $installed = array_column(is_array($data['models'] ?? null) ? $data['models'] : [], 'name');
+
+    return $models = array_diff_key(
+        array_intersect_key(LLM_LOCAL_MODELS, array_flip($installed)),
+        array_flip($ollama['disabled_models'] ?? [])
+    );
+}
+
+/** The model ID in a 'local:<id>' choice, or null if it isn't one we offer. */
+function llm_local_choice(string $mode): ?string
+{
+    if (!str_starts_with($mode, 'local:')) {
+        return null;
+    }
+
+    $model = substr($mode, 6);
+    return isset(llm_local_models()[$model]) ? $model : null;
 }
 
 /* ---------- Provider health: skip providers that just failed ---------- */
@@ -196,6 +254,13 @@ function llm_candidates(string $mode): array
 {
     $config = llm_provider_config();
     $defaults = llm_default_models();
+
+    // Someone picked a local model by name: use that one and nothing else.
+    $picked = llm_local_choice($mode);
+    if ($picked !== null) {
+        return [['provider' => $config['providers']['ollama'], 'model' => $picked, 'tier' => 'local']];
+    }
+
     $freeOnly = (bool)$config['general']['free_only'];
 
     $providers = array_filter(
@@ -248,7 +313,7 @@ function llm_candidates(string $mode): array
         && ($candidates === [] || $config['general']['fallback_to_ollama']);
 
     if ($useOllama) {
-        $model = $ollama['auto_models'][0] ?? $defaults['ollama'][$mode === 'vision' ? 'vision' : 'auto'][0];
+        $model = $ollama[$mode . '_models'][0] ?? $defaults['ollama'][$mode][0] ?? $defaults['ollama']['auto'][0];
         $candidates[] = ['provider' => $ollama, 'model' => $model, 'tier' => 'local'];
     }
 
@@ -259,7 +324,7 @@ function llm_candidates(string $mode): array
  * Generate a reply.
  *
  * @param array $messages  Chat messages: [['role' => 'system'|'user'|'assistant', 'content' => string], ...]
- * @param array $options   mode (auto|fast|smart), max_tokens, temperature, stream (bool)
+ * @param array $options   mode (auto|fast|smart|local:<id>), max_tokens, temperature, stream (bool)
  * @param callable|null $onDelta  Receives each piece of text as it arrives (streaming only).
  *
  * @return array{text: string, error: ?string, aborted: bool, provider: ?string,
@@ -269,8 +334,10 @@ function llm_candidates(string $mode): array
 function llm_generate(array $messages, array $options = [], ?callable $onDelta = null): array
 {
     $mode = (string)($options['mode'] ?? 'auto');
-    $mode = in_array($mode, LLM_MODES, true) ? $mode : 'auto';
-    if (llm_has_images($messages)) {
+    $picked = llm_local_choice($mode);
+    $mode = $picked !== null || in_array($mode, LLM_MODES, true) ? $mode : 'auto';
+    // A picked model that can read images keeps the job; otherwise one that can takes over.
+    if (llm_has_images($messages) && !($picked !== null && LLM_LOCAL_MODELS[$picked]['vision'])) {
         $mode = 'vision';
     }
     $config = llm_provider_config();
@@ -720,7 +787,7 @@ function llm_call_ollama(
             return true;
         },
         $stream,
-        // The local model is the last resort and runs on the CPU: reading an image or a
+        // Local models run on the CPU: reading an image or a
         // long conversation can take a minute or more before the first word.
         180
     );
